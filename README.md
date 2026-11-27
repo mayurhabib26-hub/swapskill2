@@ -41,3 +41,4 @@ npm run dev:all
 - `npm run server` — Start Node.js backend server only (port 5000)
 - `npm run seed` — Seed initial mock data directly into MongoDB Atlas
 - `npm run build` — TypeScript check and production frontend build
+..
