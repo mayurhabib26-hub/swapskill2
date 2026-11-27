@@ -34,7 +34,7 @@ npm run dev:all
 ```
 - **Frontend**: [http://localhost:5173](http://localhost:5173)
 - **Node.js + Socket.IO Backend**: [http://localhost:5000](http://localhost:5000)
-- **Backend Health Check**: [http://localhost:5000/api/health](http://localhost:5000/api/health)
+
 
 ### 3. Other Available Scripts
 - `npm run dev` — Start Vite frontend dev server only (port 5173)
