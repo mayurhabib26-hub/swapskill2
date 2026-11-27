@@ -54,7 +54,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onItemClick }) => {
     <aside className="w-64 bg-white border-r border-[#E2EAE6] flex flex-col justify-between h-full select-none">
       {/* Top Section: Logo & Quick Wallet Pill */}
       <div>
-        <div className="h-18 px-6 py-4 border-b border-[#E2EAE6] flex items-center justify-between">
+        <div className="h-16 px-6 py-4 border-b border-[#E2EAE6] flex items-center justify-between">
           <Logo size="sm" to="/dashboard" />
         </div>
 

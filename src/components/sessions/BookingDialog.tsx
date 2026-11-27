@@ -86,20 +86,20 @@ export const BookingDialog: React.FC<BookingDialogProps> = ({
         </button>
 
         {/* Header & Teacher Summary */}
-        <div className="flex items-center gap-3.5 pb-5 border-b border-[#E2EAE6]">
+        <div className="flex items-center gap-3.5 pb-5 border-b border-[#E2EAE6] min-w-0">
           <img
             src={teacher.avatar}
             alt={teacher.name}
-            className="w-13 h-13 rounded-2xl object-cover ring-2 ring-[#063F83]/20"
+            className="w-14 h-14 rounded-2xl object-cover ring-2 ring-[#063F83]/20 flex-shrink-0"
           />
-          <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#16845B] bg-[#EAF6F0] px-2 py-0.5 rounded-full">
+          <div className="min-w-0 flex-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#16845B] bg-[#EAF6F0] px-2 py-0.5 rounded-full inline-block">
               Book a 30m Session
             </span>
-            <h3 className="font-heading font-extrabold text-lg text-[#152238] mt-0.5">
+            <h3 className="font-heading font-extrabold text-lg text-[#152238] mt-0.5 truncate">
               Request session with {teacher.name}
             </h3>
-            <p className="text-xs text-[#64748B]">
+            <p className="text-xs text-[#64748B] truncate">
               {teacher.major} · {teacher.university}
             </p>
           </div>

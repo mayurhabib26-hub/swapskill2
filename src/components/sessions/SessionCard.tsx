@@ -48,26 +48,26 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
 
   return (
     <>
-      <div className="bg-white rounded-2xl p-5 sm:p-6 border border-[#E2EAE6] shadow-card hover:border-[#C5E9DC] transition-all flex flex-col justify-between">
-        <div>
+      <div className="bg-white rounded-2xl p-5 sm:p-6 border border-[#E2EAE6] shadow-card hover:border-[#C5E9DC] transition-all flex flex-col justify-between w-full min-w-0 overflow-hidden">
+        <div className="min-w-0">
           {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E2EAE6]">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E2EAE6] min-w-0">
+            <div className="flex items-center gap-3 min-w-0 flex-1">
               <img
                 src={partnerAvatar}
                 alt={partnerName}
                 className="w-11 h-11 rounded-full object-cover ring-2 ring-[#063F83]/15 flex-shrink-0"
               />
-              <div>
-                <div className="flex items-center gap-2">
-                  <h4 className="font-heading font-bold text-sm sm:text-base text-[#152238]">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="font-heading font-bold text-sm sm:text-base text-[#152238] truncate">
                     {partnerName}
                   </h4>
-                  <span className="text-[10px] font-semibold text-[#063F83] bg-[#EAF6F0] px-2 py-0.5 rounded-full">
+                  <span className="text-[10px] font-semibold text-[#063F83] bg-[#EAF6F0] px-2 py-0.5 rounded-full flex-shrink-0">
                     {partnerRole}
                   </span>
                 </div>
-                <p className="text-xs text-[#64748B]">
+                <p className="text-xs text-[#64748B] truncate">
                   {isTeacher ? 'Requested by' : 'Teaching'}: <span className="font-medium text-[#152238]">{session.skillName}</span>
                 </p>
               </div>
@@ -107,7 +107,7 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
           {session.learningGoal && (
             <div className="p-3 rounded-xl bg-[#F7FAF8] border border-[#E2EAE6] text-xs text-[#152238] mb-4">
               <span className="font-semibold text-[#063F83] block mb-0.5">Session Goal:</span>
-              <p className="text-[#64748B] leading-relaxed">{session.learningGoal}</p>
+              <p className="text-[#64748B] leading-relaxed break-words">{session.learningGoal}</p>
             </div>
           )}
 
