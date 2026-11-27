@@ -10,7 +10,7 @@ Peer-to-peer student skill exchange platform built with a **React (Vite)** front
   - Live typing indicator ("... is typing") with debounced broadcast
   - Read receipts with visual confirmation (single vs. double checkmark)
   - Real-time session status change notifications
-- **Cinematic Auth Experience**: Dual-panel login and signup pages with falcon video background and glassmorphic form cards.
+- **Cinematic Auth Experience**: Dual-panel login and signup pages with rotating fluid-art imagery and glassmorphic form cards.
 - **MongoDB Atlas Integration**: Mongoose models with automatic fallback cache so the platform remains fully functional in all network conditions.
 - **3D Tilted Grid Hero**: 3D cylindrical carousel showcasing student skill disciplines.
 - **Dynamic Floating Navbar**: Morphing glassmorphism sticky navigation.
