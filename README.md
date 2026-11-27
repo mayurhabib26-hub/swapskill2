@@ -23,19 +23,12 @@ Peer-to-peer student skill exchange platform built with a **React (Vite)** front
 
 ## Getting Started
 
-### 1. Environment Configuration
-Copy `.env.example` to `.env` (or configure your MongoDB connection):
-```env
-PORT=5000
-MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/swapskill?retryWrites=true&w=majority
-```
-
-### 2. Install Dependencies
+### 1. Install Dependencies
 ```bash
 npm install
 ```
 
-### 3. Start Both Backend & Frontend Concurrently
+### 2. Start Both Backend & Frontend Concurrently
 ```bash
 npm run dev:all
 ```
@@ -43,7 +36,7 @@ npm run dev:all
 - **Node.js + Socket.IO Backend**: [http://localhost:5000](http://localhost:5000)
 - **Backend Health Check**: [http://localhost:5000/api/health](http://localhost:5000/api/health)
 
-### 4. Other Available Scripts
+### 3. Other Available Scripts
 - `npm run dev` — Start Vite frontend dev server only (port 5173)
 - `npm run server` — Start Node.js backend server only (port 5000)
 - `npm run seed` — Seed initial mock data directly into MongoDB Atlas
