@@ -6,7 +6,6 @@ import {
   Bell,
   Coins,
   Menu,
-  Shield,
   User,
   LogOut,
   ChevronDown,
@@ -20,11 +19,22 @@ interface TopbarProps {
 }
 
 export const Topbar: React.FC<TopbarProps> = ({ onOpenMobileNav, pageTitle }) => {
-  const { currentUser, sessions, switchUserRole, addToast } = useApp();
+  const { currentUser, sessions, isMongoConnected, logoutUser, addToast } = useApp();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const navigate = useNavigate();
+
+  // Derive live notifications from database sessions
+  const liveNotifications = currentUser.id
+    ? sessions
+        .filter(
+          (s) =>
+            (s.teacherId === currentUser.id || s.learnerId === currentUser.id) &&
+            (s.status === 'requested' || s.status === 'accepted' || s.status === 'awaiting_confirmation')
+        )
+        .slice(0, 5)
+    : [];
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,7 +44,8 @@ export const Topbar: React.FC<TopbarProps> = ({ onOpenMobileNav, pageTitle }) =>
   };
 
   const handleLogout = () => {
-    addToast('Logged out of demo session', 'Redirecting to home page...', 'info');
+    logoutUser();
+    addToast('Signed out', 'Redirecting to home page...', 'info');
     navigate('/');
   };
 
@@ -73,19 +84,22 @@ export const Topbar: React.FC<TopbarProps> = ({ onOpenMobileNav, pageTitle }) =>
 
       {/* Right Controls */}
       <div className="flex items-center gap-2.5 sm:gap-3.5">
-        {/* Role Demo Pill */}
-        <button
-          onClick={() => switchUserRole(currentUser.role === 'admin' ? 'student' : 'admin')}
-          className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all ${
-            currentUser.role === 'admin'
-              ? 'bg-purple-100 text-purple-800 border-purple-300'
-              : 'bg-[#EAF6F0] text-[#063F83] border-[#C5E9DC]'
+        {/* Live Database Status Pill */}
+        <span
+          className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+            isMongoConnected
+              ? 'bg-emerald-50 text-[#16845B] border-emerald-200'
+              : 'bg-amber-50 text-amber-800 border-amber-200'
           }`}
-          title="Click to toggle between Demo Student and Demo Admin mode"
+          title={isMongoConnected ? 'Connected to MongoDB Atlas' : 'Database offline or connecting'}
         >
-          <span className="text-[10px] text-slate-500 font-normal">Role:</span>
-          <span className="font-bold uppercase text-[11px]">{currentUser.role}</span>
-        </button>
+          <span
+            className={`w-2 h-2 rounded-full ${
+              isMongoConnected ? 'bg-[#16845B]' : 'bg-amber-500 animate-pulse'
+            }`}
+          />
+          <span>{isMongoConnected ? 'DB Live' : 'DB Offline'}</span>
+        </span>
 
         {/* Credit Balance Pill */}
         <Link
@@ -111,7 +125,9 @@ export const Topbar: React.FC<TopbarProps> = ({ onOpenMobileNav, pageTitle }) =>
             aria-label="View notifications"
           >
             <Bell className="w-4 h-4 sm:w-5 sm:h-5" />
-            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#16845B]" />
+            {liveNotifications.length > 0 && (
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#16845B]" />
+            )}
           </button>
 
           {notificationsOpen && (
@@ -121,31 +137,43 @@ export const Topbar: React.FC<TopbarProps> = ({ onOpenMobileNav, pageTitle }) =>
                   Notifications
                 </span>
                 <span className="text-[10px] font-bold text-[#16845B] bg-[#EAF6F0] px-2 py-0.5 rounded-full">
-                  2 New
+                  {liveNotifications.length} Active
                 </span>
               </div>
               <div className="divide-y divide-[#F1F5F3] max-h-72 overflow-y-auto">
-                <div className="p-3 hover:bg-[#F7FAF8] transition-colors flex items-start gap-3">
-                  <div className="w-8 h-8 rounded-full bg-[#EAF6F0] text-[#16845B] flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <CheckCircle2 className="w-4 h-4" />
+                {liveNotifications.length > 0 ? (
+                  liveNotifications.map((s) => {
+                    const isTeacher = s.teacherId === currentUser.id;
+                    const partner = isTeacher ? s.learnerName : s.teacherName;
+                    return (
+                      <div key={s.id} className="p-3 hover:bg-[#F7FAF8] transition-colors flex items-start gap-3">
+                        <div className="w-8 h-8 rounded-full bg-[#EAF6F0] text-[#16845B] flex items-center justify-center flex-shrink-0 mt-0.5">
+                          {s.status === 'accepted' ? (
+                            <CheckCircle2 className="w-4 h-4" />
+                          ) : (
+                            <Calendar className="w-4 h-4 text-[#063F83]" />
+                          )}
+                        </div>
+                        <div className="text-xs min-w-0">
+                          <p className="font-semibold text-[#152238] truncate">
+                            {s.status === 'requested'
+                              ? `${partner} requested ${s.skillName}`
+                              : s.status === 'accepted'
+                              ? `${s.skillName} scheduled with ${partner}`
+                              : `Confirm ${s.skillName} with ${partner}`}
+                          </p>
+                          <p className="text-[#64748B] text-[11px] mt-0.5">
+                            {s.scheduledDate} · {s.scheduledTime}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <div className="p-5 text-center text-xs text-[#64748B]">
+                    No active session notifications in the database yet.
                   </div>
-                  <div className="text-xs">
-                    <p className="font-semibold text-[#152238]">Maya Lin accepted your session request</p>
-                    <p className="text-[#64748B] text-[11px] mt-0.5">1 credit is securely placed in escrow.</p>
-                    <span className="text-[10px] text-slate-400">10 mins ago</span>
-                  </div>
-                </div>
-
-                <div className="p-3 hover:bg-[#F7FAF8] transition-colors flex items-start gap-3">
-                  <div className="w-8 h-8 rounded-full bg-[#063F83]/10 text-[#063F83] flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <Calendar className="w-4 h-4" />
-                  </div>
-                  <div className="text-xs">
-                    <p className="font-semibold text-[#152238]">Rohit Patel requested a session with you</p>
-                    <p className="text-[#64748B] text-[11px] mt-0.5">Java & Data Structures (Binary Trees)</p>
-                    <span className="text-[10px] text-slate-400">2 hrs ago</span>
-                  </div>
-                </div>
+                )}
               </div>
               <div className="p-2 border-t border-[#E2EAE6] text-center">
                 <Link
@@ -166,11 +194,17 @@ export const Topbar: React.FC<TopbarProps> = ({ onOpenMobileNav, pageTitle }) =>
             onClick={() => setProfileMenuOpen(!profileMenuOpen)}
             className="flex items-center gap-2 p-1 rounded-xl hover:bg-[#F7FAF8] transition-colors focus:outline-none"
           >
-            <img
-              src={currentUser.avatar}
-              alt={currentUser.name}
-              className="w-8 h-8 rounded-full object-cover ring-2 ring-[#063F83]/20"
-            />
+            {currentUser.avatar ? (
+              <img
+                src={currentUser.avatar}
+                alt={currentUser.name}
+                className="w-8 h-8 rounded-full object-cover ring-2 ring-[#063F83]/20"
+              />
+            ) : (
+              <div className="w-8 h-8 rounded-full bg-[#EAF6F0] text-[#063F83] flex items-center justify-center ring-2 ring-[#063F83]/20">
+                <User className="w-4 h-4" />
+              </div>
+            )}
             <ChevronDown className="w-3.5 h-3.5 text-slate-500 hidden sm:block" />
           </button>
 
@@ -188,15 +222,6 @@ export const Topbar: React.FC<TopbarProps> = ({ onOpenMobileNav, pageTitle }) =>
               >
                 <User className="w-4 h-4" />
                 <span>My Profile</span>
-              </Link>
-
-              <Link
-                to="/admin"
-                onClick={() => setProfileMenuOpen(false)}
-                className="flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-purple-900 hover:bg-purple-50 transition-colors"
-              >
-                <Shield className="w-4 h-4 text-purple-600" />
-                <span>Demo Admin Dashboard</span>
               </Link>
 
               <div className="border-t border-[#E2EAE6] my-1" />

@@ -4,7 +4,8 @@ try {
 } catch {}
 
 import http from 'node:http';
-import express, { Request, Response } from 'express';
+import crypto from 'node:crypto';
+import express, { Request, Response, NextFunction } from 'express';
 import { Server as SocketIOServer } from 'socket.io';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -57,17 +58,96 @@ const broadcastOnlineUsers = () => {
   io.emit('users:online', Array.from(onlineUsers.keys()));
 };
 
-// In-memory fallback cache
-let cachedUsers = [...MOCK_USERS];
-let cachedSessions = [...INITIAL_SESSIONS];
-let cachedTransactions = [...INITIAL_TRANSACTIONS];
-let cachedReviews = [...INITIAL_REVIEWS];
-let cachedConversations = [...INITIAL_CONVERSATIONS];
-let cachedMessages: Record<string, any[]> = { ...INITIAL_MESSAGES };
-let cachedDisputes = [...INITIAL_DISPUTES];
+// Empty in-memory fallback cache (never pre-seeded with fake mock data)
+let cachedUsers: any[] = [];
+let cachedSessions: any[] = [];
+let cachedTransactions: any[] = [];
+let cachedReviews: any[] = [];
+let cachedConversations: any[] = [];
+let cachedMessages: Record<string, any[]> = {};
+let cachedDisputes: any[] = [];
 let cachedCategories = [...SKILL_CATEGORIES];
 
 const isDBReady = () => mongoose.connection.readyState === 1;
+
+// ── Auth Helpers & Middleware ──
+const AUTH_SECRET =
+  process.env.AUTH_SECRET ||
+  crypto.createHash('sha256').update(process.cwd()).digest('hex');
+
+interface AuthRequest extends Request {
+  authUserId?: string;
+}
+
+const hashPassword = (password: string): string => {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+};
+
+const verifyPassword = (password: string, stored: string): boolean => {
+  const [salt, expectedHex] = stored.split(':');
+  if (!salt || !expectedHex) return false;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHex, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+};
+
+const signToken = (userId: string): string => {
+  const payload = Buffer.from(
+    JSON.stringify({
+      sub: userId,
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', AUTH_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+};
+
+const verifyToken = (token: string): { sub: string } | null => {
+  try {
+    const [payloadB64, sigB64] = token.split('.');
+    if (!payloadB64 || !sigB64) return null;
+    const expectedSig = crypto
+      .createHmac('sha256', AUTH_SECRET)
+      .update(payloadB64)
+      .digest('base64url');
+    const actualBuf = Buffer.from(sigB64);
+    const expectedBuf = Buffer.from(expectedSig);
+    if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+      return null;
+    }
+    const decoded = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (!decoded?.sub || !decoded?.exp || decoded.exp < Date.now()) {
+      return null;
+    }
+    return { sub: decoded.sub };
+  } catch {
+    return null;
+  }
+};
+
+const requireAuth = (req: AuthRequest, res: Response, next: NextFunction) => {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const payload = token ? verifyToken(token) : null;
+  if (!payload?.sub) {
+    return res.status(401).json({ error: 'Authentication required. Please sign in or sign up.' });
+  }
+  req.authUserId = payload.sub;
+  next();
+};
+
+const sanitizeUser = (userDoc: any) => {
+  if (!userDoc) return userDoc;
+  const plain = typeof userDoc.toObject === 'function' ? userDoc.toObject() : { ...userDoc };
+  delete plain.passwordHash;
+  return plain;
+};
 
 // ── Socket.IO Real-Time Communication ──
 io.on('connection', (socket) => {
@@ -230,47 +310,170 @@ app.get('/api/health', async (_req: Request, res: Response) => {
   });
 });
 
-// ── Users ──
-app.get('/api/users', async (_req: Request, res: Response) => {
+// ── Authentication Routes (Public) ──
+app.post('/api/auth/signup', async (req: Request, res: Response) => {
   try {
-    if (isDBReady()) {
-      const users = await UserModel.find().lean();
-      if (users.length > 0) return res.json(users);
+    const { name, email, password } = req.body || {};
+    if (!name?.trim() || !email?.trim() || !password) {
+      return res.status(400).json({ error: 'Name, email, and password are required.' });
     }
-    res.json(cachedUsers);
+    if (String(password).length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+    }
+
+    const cleanEmail = String(email).trim().toLowerCase();
+    const cleanName = String(name).trim();
+
+    if (isDBReady()) {
+      const existing = await UserModel.findOne({ email: cleanEmail }).lean();
+      if (existing) {
+        return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
+      }
+    } else if (cachedUsers.some((u) => u.email?.toLowerCase() === cleanEmail)) {
+      return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
+    }
+
+    const userPayload = {
+      id: 'usr_' + Date.now(),
+      name: cleanName,
+      email: cleanEmail,
+      passwordHash: hashPassword(String(password)),
+      avatar: '',
+      role: 'student',
+      university: '',
+      major: '',
+      year: 'Freshman (1st Year)',
+      bio: '',
+      rating: 5.0,
+      reviewCount: 0,
+      creditsAvailable: 2,
+      creditsHeld: 0,
+      skillsTeaching: [],
+      skillsLearning: [],
+      languages: ['English'],
+      availability: [],
+      joinedDate: new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
+      verifiedStudent: true,
+    };
+
+    let createdUser: any = userPayload;
+    if (isDBReady()) {
+      createdUser = await UserModel.create(userPayload);
+      await TransactionModel.create({
+        id: 'tx_' + Date.now(),
+        date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        type: 'starter',
+        amount: 2,
+        status: 'completed',
+        description: `Welcome starter bonus for ${cleanName}: +2 Credits added to wallet.`,
+      });
+    } else {
+      cachedUsers.push(userPayload);
+    }
+
+    const safeUser = sanitizeUser(createdUser);
+    const token = signToken(safeUser.id);
+    io.emit('user:created', safeUser);
+    return res.status(201).json({ user: safeUser, token });
   } catch (error: any) {
-    res.json(cachedUsers);
+    res.status(500).json({ error: error.message || 'Signup failed.' });
   }
 });
 
-app.get('/api/users/:id', async (req: Request, res: Response) => {
+app.post('/api/auth/login', async (req: Request, res: Response) => {
   try {
-    if (isDBReady()) {
-      const user = await UserModel.findOne({ id: req.params.id }).lean();
-      if (user) return res.json(user);
+    const { email, password } = req.body || {};
+    if (!email?.trim() || !password) {
+      return res.status(400).json({ error: 'Email and password are required.' });
     }
-    const found = cachedUsers.find((u) => u.id === req.params.id);
-    if (!found) return res.status(404).json({ error: 'User not found' });
-    res.json(found);
+
+    const cleanEmail = String(email).trim().toLowerCase();
+    let userDoc: any = null;
+
+    if (isDBReady()) {
+      userDoc = await UserModel.findOne({ email: cleanEmail }).select('+passwordHash').lean();
+    } else {
+      userDoc = cachedUsers.find((u) => u.email?.toLowerCase() === cleanEmail) || null;
+    }
+
+    if (!userDoc) {
+      return res.status(401).json({ error: 'No student account found with this email. Please sign up first.' });
+    }
+
+    if (userDoc.passwordHash && !verifyPassword(String(password), userDoc.passwordHash)) {
+      return res.status(401).json({ error: 'Incorrect email or password.' });
+    }
+
+    const safeUser = sanitizeUser(userDoc);
+    const token = signToken(safeUser.id);
+    return res.json({ user: safeUser, token });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || 'Login failed.' });
+  }
+});
+
+app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    let userDoc: any = null;
+    if (isDBReady()) {
+      userDoc = await UserModel.findOne({ id: req.authUserId }).lean();
+    } else {
+      userDoc = cachedUsers.find((u) => u.id === req.authUserId) || null;
+    }
+
+    if (!userDoc) {
+      return res.status(404).json({ error: 'User session no longer exists in database.' });
+    }
+    return res.json({ user: sanitizeUser(userDoc) });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
 });
 
-app.post('/api/users', async (req: Request, res: Response) => {
+// ── Users (Protected) ──
+app.get('/api/users', requireAuth, async (_req: Request, res: Response) => {
   try {
     if (isDBReady()) {
-      const newUser = await UserModel.create(req.body);
-      return res.status(201).json(newUser);
+      const users = await UserModel.find().lean();
+      return res.json(users.map(sanitizeUser));
     }
-    cachedUsers.push(req.body);
-    res.status(201).json(req.body);
+    res.json(cachedUsers.map(sanitizeUser));
+  } catch (error: any) {
+    res.json(cachedUsers.map(sanitizeUser));
+  }
+});
+
+app.get('/api/users/:id', requireAuth, async (req: Request, res: Response) => {
+  try {
+    if (isDBReady()) {
+      const user = await UserModel.findOne({ id: req.params.id }).lean();
+      if (user) return res.json(sanitizeUser(user));
+    }
+    const found = cachedUsers.find((u) => u.id === req.params.id);
+    if (!found) return res.status(404).json({ error: 'User not found' });
+    res.json(sanitizeUser(found));
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/users', requireAuth, async (req: Request, res: Response) => {
+  try {
+    let created = req.body;
+    if (isDBReady()) {
+      created = await UserModel.create(req.body);
+    } else {
+      cachedUsers.push(req.body);
+    }
+    const safe = sanitizeUser(created);
+    io.emit('user:created', safe);
+    return res.status(201).json(safe);
   } catch (error: any) {
     res.status(400).json({ error: error.message });
   }
 });
 
-app.put('/api/users/:id', async (req: Request, res: Response) => {
+app.put('/api/users/:id', requireAuth, async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     console.log(`[Server] PUT /api/users/${id} received, payload size:`, JSON.stringify(req.body).length, 'bytes');
@@ -282,16 +485,19 @@ app.put('/api/users/:id', async (req: Request, res: Response) => {
         { returnDocument: 'after', upsert: true }
       ).lean();
       console.log(`[MongoDB] User ${id} updated/upserted in database successfully.`);
+      io.emit('user:updated', updated);
       return res.json(updated);
     }
 
     const idx = cachedUsers.findIndex((u) => u.id === id);
     if (idx !== -1) {
       cachedUsers[idx] = { ...cachedUsers[idx], ...req.body };
+      io.emit('user:updated', cachedUsers[idx]);
       return res.json(cachedUsers[idx]);
     } else {
       const newUser = { id, ...req.body };
       cachedUsers.push(newUser);
+      io.emit('user:updated', newUser);
       return res.json(newUser);
     }
   } catch (error: any) {
@@ -313,8 +519,8 @@ app.get('/api/categories', async (_req: Request, res: Response) => {
   }
 });
 
-// ── Sessions ──
-app.get('/api/sessions', async (_req: Request, res: Response) => {
+// ── Sessions (Protected) ──
+app.get('/api/sessions', requireAuth, async (_req: Request, res: Response) => {
   try {
     if (isDBReady()) {
       const sessions = await SessionModel.find().sort({ createdAt: -1 }).lean();
@@ -326,7 +532,7 @@ app.get('/api/sessions', async (_req: Request, res: Response) => {
   }
 });
 
-app.post('/api/sessions', async (req: Request, res: Response) => {
+app.post('/api/sessions', requireAuth, async (req: Request, res: Response) => {
   try {
     let created = req.body;
     if (isDBReady()) {
@@ -335,10 +541,14 @@ app.post('/api/sessions', async (req: Request, res: Response) => {
       cachedSessions.unshift(req.body);
     }
 
-    // Real-time notification to teacher and learner
-    io.to(`user:${created.teacherId}`)
-      .to(`user:${created.learnerId}`)
-      .emit('session:created', created);
+    // Real-time notification: broadcast open hosted sessions to all students, or private sessions to participants
+    if (created.status === 'open') {
+      io.emit('session:created', created);
+    } else {
+      io.to(`user:${created.teacherId}`)
+        .to(`user:${created.learnerId}`)
+        .emit('session:created', created);
+    }
 
     res.status(201).json(created);
   } catch (error: any) {
@@ -346,14 +556,14 @@ app.post('/api/sessions', async (req: Request, res: Response) => {
   }
 });
 
-app.put('/api/sessions/:id', async (req: Request, res: Response) => {
+app.put('/api/sessions/:id', requireAuth, async (req: Request, res: Response) => {
   try {
     let updated: any = null;
     if (isDBReady()) {
       updated = await SessionModel.findOneAndUpdate(
         { id: req.params.id },
         { $set: req.body },
-        { new: true }
+        { returnDocument: 'after' }
       ).lean();
     } else {
       const idx = cachedSessions.findIndex((s) => s.id === req.params.id);
@@ -367,9 +577,13 @@ app.put('/api/sessions/:id', async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'Session not found' });
     }
 
-    io.to(`user:${updated.teacherId}`)
-      .to(`user:${updated.learnerId}`)
-      .emit('session:updated', updated);
+    if (updated.status === 'open' || req.body.learnerId !== undefined || updated.status === 'cancelled') {
+      io.emit('session:updated', updated);
+    } else {
+      io.to(`user:${updated.teacherId}`)
+        .to(`user:${updated.learnerId}`)
+        .emit('session:updated', updated);
+    }
 
     res.json(updated);
   } catch (error: any) {
@@ -377,8 +591,8 @@ app.put('/api/sessions/:id', async (req: Request, res: Response) => {
   }
 });
 
-// ── Credit Transactions ──
-app.get('/api/transactions', async (_req: Request, res: Response) => {
+// ── Credit Transactions (Protected) ──
+app.get('/api/transactions', requireAuth, async (_req: Request, res: Response) => {
   try {
     if (isDBReady()) {
       const transactions = await TransactionModel.find().sort({ createdAt: -1 }).lean();
@@ -390,7 +604,7 @@ app.get('/api/transactions', async (_req: Request, res: Response) => {
   }
 });
 
-app.post('/api/transactions', async (req: Request, res: Response) => {
+app.post('/api/transactions', requireAuth, async (req: Request, res: Response) => {
   try {
     if (isDBReady()) {
       const newTx = await TransactionModel.create(req.body);
@@ -403,8 +617,8 @@ app.post('/api/transactions', async (req: Request, res: Response) => {
   }
 });
 
-// ── Reviews ──
-app.get('/api/reviews', async (_req: Request, res: Response) => {
+// ── Reviews (Protected) ──
+app.get('/api/reviews', requireAuth, async (_req: Request, res: Response) => {
   try {
     if (isDBReady()) {
       const reviews = await ReviewModel.find().sort({ createdAt: -1 }).lean();
@@ -416,7 +630,7 @@ app.get('/api/reviews', async (_req: Request, res: Response) => {
   }
 });
 
-app.post('/api/reviews', async (req: Request, res: Response) => {
+app.post('/api/reviews', requireAuth, async (req: Request, res: Response) => {
   try {
     if (isDBReady()) {
       const newReview = await ReviewModel.create(req.body);
@@ -429,8 +643,8 @@ app.post('/api/reviews', async (req: Request, res: Response) => {
   }
 });
 
-// ── Conversations & Messages ──
-app.get('/api/conversations', async (_req: Request, res: Response) => {
+// ── Conversations & Messages (Protected) ──
+app.get('/api/conversations', requireAuth, async (_req: Request, res: Response) => {
   try {
     if (isDBReady()) {
       const conversations = await ConversationModel.find().sort({ lastMessageTimestamp: -1 }).lean();
@@ -442,7 +656,7 @@ app.get('/api/conversations', async (_req: Request, res: Response) => {
   }
 });
 
-app.post('/api/conversations', async (req: Request, res: Response) => {
+app.post('/api/conversations', requireAuth, async (req: Request, res: Response) => {
   try {
     let conv = req.body;
     if (isDBReady()) {
@@ -461,7 +675,7 @@ app.post('/api/conversations', async (req: Request, res: Response) => {
   }
 });
 
-app.get('/api/messages', async (_req: Request, res: Response) => {
+app.get('/api/messages', requireAuth, async (_req: Request, res: Response) => {
   try {
     if (isDBReady()) {
       const allMessages = await MessageModel.find().sort({ createdAt: 1 }).lean();
@@ -478,7 +692,7 @@ app.get('/api/messages', async (_req: Request, res: Response) => {
   }
 });
 
-app.get('/api/messages/:conversationId', async (req: Request, res: Response) => {
+app.get('/api/messages/:conversationId', requireAuth, async (req: Request, res: Response) => {
   try {
     if (isDBReady()) {
       const messages = await MessageModel.find({ conversationId: req.params.conversationId }).sort({ createdAt: 1 }).lean();
@@ -491,7 +705,7 @@ app.get('/api/messages/:conversationId', async (req: Request, res: Response) => 
   }
 });
 
-app.post('/api/messages', async (req: Request, res: Response) => {
+app.post('/api/messages', requireAuth, async (req: Request, res: Response) => {
   try {
     let msg = req.body;
     if (isDBReady()) {
@@ -522,8 +736,8 @@ app.post('/api/messages', async (req: Request, res: Response) => {
   }
 });
 
-// ── Disputes ──
-app.get('/api/disputes', async (_req: Request, res: Response) => {
+// ── Disputes (Protected) ──
+app.get('/api/disputes', requireAuth, async (_req: Request, res: Response) => {
   try {
     if (isDBReady()) {
       const disputes = await DisputeModel.find().sort({ createdAt: -1 }).lean();
@@ -535,7 +749,7 @@ app.get('/api/disputes', async (_req: Request, res: Response) => {
   }
 });
 
-app.put('/api/disputes/:id', async (req: Request, res: Response) => {
+app.put('/api/disputes/:id', requireAuth, async (req: Request, res: Response) => {
   try {
     if (isDBReady()) {
       const updated = await DisputeModel.findOneAndUpdate(
@@ -600,10 +814,19 @@ app.post('/api/seed', async (_req: Request, res: Response) => {
   }
 });
 
+const connectWithRetry = () => {
+  connectDB()
+    .then(() => {
+      io.emit('db:ready');
+    })
+    .catch((err) => {
+      console.warn('[Server] MongoDB connection failed; retrying in 10s:', err.message);
+      setTimeout(connectWithRetry, 10000);
+    });
+};
+
 // Start HTTP + Socket.IO server immediately
 httpServer.listen(PORT, () => {
   console.log(`[Server] SwapSkill Node.js + Socket.IO Backend listening on http://localhost:${PORT}`);
-  connectDB().catch((err) => {
-    console.warn('[Server] Initial connection pending:', err.message);
-  });
+  connectWithRetry();
 });

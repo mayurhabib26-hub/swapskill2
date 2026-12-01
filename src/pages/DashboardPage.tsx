@@ -4,6 +4,7 @@ import { AppShell } from '../components/layout/AppShell';
 import { useApp } from '../context/AppContext';
 import { SessionCard } from '../components/sessions/SessionCard';
 import { PeerCard } from '../components/skills/PeerCard';
+import { HostSessionDialog } from '../components/sessions/HostSessionDialog';
 import {
   Coins,
   CalendarDays,
@@ -16,35 +17,63 @@ import {
   Lock,
   ArrowUpRight,
   TrendingUp,
+  PlusCircle,
 } from 'lucide-react';
 
 export const DashboardPage: React.FC = () => {
   const { currentUser, sessions, users, transactions } = useApp();
+  const [hostModalOpen, setHostModalOpen] = useState(false);
 
-  // Find user's upcoming active sessions
+  // Find user's upcoming active sessions (including open sessions hosted by currentUser)
   const activeSessions = sessions.filter(
     (s) =>
       (s.teacherId === currentUser.id || s.learnerId === currentUser.id) &&
-      (s.status === 'accepted' || s.status === 'requested' || s.status === 'awaiting_confirmation')
+      (s.status === 'open' ||
+        s.status === 'accepted' ||
+        s.status === 'requested' ||
+        s.status === 'awaiting_confirmation')
   );
 
-  // Recommended peers matching user's learning goals (e.g. Figma, Spanish)
-  const recommendedPeers = users.filter(
-    (u) =>
-      u.id !== currentUser.id &&
-      u.skillsTeaching.some(
-        (st) =>
-          st.category === 'UI/UX Design' ||
-          st.category === 'Languages' ||
-          st.category === 'Programming'
-      )
-  ).slice(0, 3);
+  // Open sessions hosted by other students ready to join
+  const openPeerSessions = sessions
+    .filter((s) => s.status === 'open' && s.teacherId !== currentUser.id)
+    .slice(0, 2);
+
+  // Peers from the database (prioritizing those matching current user's learning goals)
+  const recommendedPeers = users
+    .filter((u) => u.id !== currentUser.id)
+    .slice(0, 3);
 
   const firstName = currentUser.name.split(' ')[0];
 
   return (
     <AppShell pageTitle="Student Dashboard">
       <div className="space-y-8">
+        {!currentUser.id && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="text-xs sm:text-sm text-amber-900">
+              <div className="font-bold">No student account loaded from database yet</div>
+              <p className="text-amber-800/80 text-xs mt-0.5">
+                Sign up to create a fresh student profile in MongoDB, or sign in to an existing database account.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <Link
+                to="/signup"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#063F83] hover:bg-[#082B50]"
+              >
+                Sign Up
+              </Link>
+              <Link
+                to="/profile"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-[#063F83] bg-white border border-amber-300 hover:bg-amber-100/50"
+              >
+                Edit Profile
+              </Link>
+            </div>
+          </div>
+        )}
+
         {/* Welcome Header */}
         <div className="bg-gradient-to-r from-[#063F83] via-[#082B50] to-[#1769AA] rounded-3xl p-6 sm:p-8 text-white shadow-elevated relative overflow-hidden">
           <div className="absolute top-0 right-0 w-80 h-80 bg-[#C5E9DC]/15 rounded-full blur-3xl pointer-events-none" />
@@ -62,7 +91,15 @@ export const DashboardPage: React.FC = () => {
               </p>
             </div>
 
-            <div className="flex-shrink-0 flex items-center gap-3">
+            <div className="flex-shrink-0 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setHostModalOpen(true)}
+                className="px-5 py-3 rounded-xl font-bold text-xs sm:text-sm text-white bg-[#16845B] hover:bg-[#126b4a] shadow-sm transition-all flex items-center gap-2 cursor-pointer"
+              >
+                <PlusCircle className="w-4 h-4" />
+                <span>Host a Session</span>
+              </button>
               <Link
                 to="/explore"
                 className="px-5 py-3 rounded-xl font-bold text-xs sm:text-sm text-[#063F83] bg-[#C5E9DC] hover:bg-white shadow-sm transition-all flex items-center gap-2"
@@ -204,16 +241,54 @@ export const DashboardPage: React.FC = () => {
               <p className="text-xs text-[#64748B] max-w-sm mx-auto mt-1 mb-4">
                 Explore student mentors in programming, design, and languages to schedule your next 30-minute lesson.
               </p>
-              <Link
-                to="/explore"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#063F83]"
-              >
-                <span>Browse Skills</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setHostModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#16845B] hover:bg-[#126b4a] cursor-pointer"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  <span>Host a Session</span>
+                </button>
+                <Link
+                  to="/explore"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#063F83]"
+                >
+                  <span>Browse Skills</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
             </div>
           )}
         </div>
+
+        {/* Open Hosted Sessions from Peers */}
+        {openPeerSessions.length > 0 && (
+          <div>
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h2 className="text-lg sm:text-xl font-heading font-extrabold text-[#152238]">
+                  Live Open Sessions Hosted by Students
+                </h2>
+                <p className="text-xs text-[#64748B]">
+                  Claim an open 30-minute teaching slot published by a fellow student.
+                </p>
+              </div>
+              <Link
+                to="/explore"
+                className="text-xs font-bold text-[#063F83] hover:underline flex items-center gap-1"
+              >
+                <span>Explore All</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {openPeerSessions.map((session) => (
+                <SessionCard key={session.id} session={session} />
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Section 2: Recommended Peers for Your Learning Goals */}
         <div>
@@ -235,11 +310,17 @@ export const DashboardPage: React.FC = () => {
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {recommendedPeers.map((peer) => (
-              <PeerCard key={peer.id} peer={peer} />
-            ))}
-          </div>
+          {recommendedPeers.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {recommendedPeers.map((peer) => (
+                <PeerCard key={peer.id} peer={peer} />
+              ))}
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl p-8 border border-[#E2EAE6] text-center text-xs text-[#64748B]">
+              No other student mentors in the database yet. Invite peers to sign up or host a session!
+            </div>
+          )}
         </div>
 
         {/* Section 3: Learning Activity & Credit Escrow Timeline */}
@@ -342,6 +423,11 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <HostSessionDialog
+        isOpen={hostModalOpen}
+        onClose={() => setHostModalOpen(false)}
+      />
     </AppShell>
   );
 };

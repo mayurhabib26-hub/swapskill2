@@ -40,7 +40,13 @@ export const SignupPage: React.FC = () => {
   const [activeSlide, setActiveSlide] = useState(0);
 
   const navigate = useNavigate();
-  const { addToast, switchUserRole } = useApp();
+  const { addToast, registerStudent, isAuthenticated } = useApp();
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      navigate('/dashboard', { replace: true });
+    }
+  }, [isAuthenticated, navigate]);
 
   // Subtle auto-advance for fluid art carousel
   useEffect(() => {
@@ -50,7 +56,7 @@ export const SignupPage: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
-  const handleSignup = (e: React.FormEvent) => {
+  const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
@@ -70,25 +76,23 @@ export const SignupPage: React.FC = () => {
     }
 
     setIsLoading(true);
-    setTimeout(() => {
-      setIsLoading(false);
+    try {
+      await registerStudent(name, email, password);
       addToast(
-        'Account created successfully!',
-        'Welcome to SwapSkill! 2 free starter credits added to your wallet.',
+        'Account created & saved to database!',
+        'Welcome to SwapSkill! 2 starter credits added to your wallet.',
         'success'
       );
-      navigate('/onboarding');
-    }, 600);
+      navigate('/onboarding', { replace: true });
+    } catch (err: any) {
+      setError(err?.message || 'Could not create account. Check database connection.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  const quickDemoLogin = (role: 'student' | 'admin') => {
-    switchUserRole(role);
-    addToast(
-      role === 'admin' ? 'Signed in as Demo Admin' : 'Signed in as Alex Chen',
-      'Demo student session active.',
-      'success'
-    );
-    navigate(role === 'admin' ? '/admin' : '/dashboard');
+  const quickDemoLogin = () => {
+    addToast('Enter your details above', 'Fill in your name, email, and password to create a student account.', 'info');
   };
 
   return (
@@ -111,25 +115,14 @@ export const SignupPage: React.FC = () => {
             </span>
           </Link>
 
-          {/* Quick Demo Access Pills */}
+          {/* Header Action */}
           <div className="flex items-center gap-1.5 text-[11px]">
-            <span className="text-slate-400 hidden sm:inline mr-1">Demo login:</span>
-            <button
-              type="button"
-              onClick={() => quickDemoLogin('student')}
-              className="px-2.5 py-1 rounded-lg bg-[#EFF6FF] text-[#2563EB] font-bold hover:bg-[#DBEAFE] transition-colors cursor-pointer"
-              title="Sign in instantly as student Alex Chen"
+            <Link
+              to="/login"
+              className="px-2.5 py-1 rounded-lg bg-[#EFF6FF] text-[#2563EB] font-bold hover:bg-[#DBEAFE] transition-colors"
             >
-              Student
-            </button>
-            <button
-              type="button"
-              onClick={() => quickDemoLogin('admin')}
-              className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold hover:bg-slate-200 transition-colors cursor-pointer"
-              title="Sign in as Administrator"
-            >
-              Admin
-            </button>
+              Sign In
+            </Link>
           </div>
         </div>
 
@@ -280,7 +273,7 @@ export const SignupPage: React.FC = () => {
             {/* Facebook */}
             <button
               type="button"
-              onClick={() => quickDemoLogin('student')}
+              onClick={quickDemoLogin}
               className="h-11 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center justify-center transition-all cursor-pointer group shadow-2xs"
               aria-label="Sign up with Facebook"
             >
@@ -292,7 +285,7 @@ export const SignupPage: React.FC = () => {
             {/* Google */}
             <button
               type="button"
-              onClick={() => quickDemoLogin('student')}
+              onClick={quickDemoLogin}
               className="h-11 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center justify-center transition-all cursor-pointer group shadow-2xs"
               aria-label="Sign up with Google"
             >
@@ -307,7 +300,7 @@ export const SignupPage: React.FC = () => {
             {/* Apple */}
             <button
               type="button"
-              onClick={() => quickDemoLogin('student')}
+              onClick={quickDemoLogin}
               className="h-11 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center justify-center transition-all cursor-pointer group shadow-2xs"
               aria-label="Sign up with Apple"
             >

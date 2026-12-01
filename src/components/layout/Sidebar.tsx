@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { Logo } from './Logo';
 import { useApp } from '../../context/AppContext';
+import { HostSessionDialog } from '../sessions/HostSessionDialog';
 import {
   LayoutDashboard,
   Compass,
@@ -10,10 +11,8 @@ import {
   User,
   Wallet,
   Settings,
-  ShieldAlert,
   Coins,
-  ChevronRight,
-  Sparkles,
+  PlusCircle,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -21,7 +20,8 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({ onItemClick }) => {
-  const { currentUser, sessions, conversations, switchUserRole } = useApp();
+  const { currentUser, sessions, conversations } = useApp();
+  const [hostModalOpen, setHostModalOpen] = useState(false);
 
   // Calculate unread / pending badges
   const pendingRequestsCount = sessions.filter(
@@ -75,6 +75,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ onItemClick }) => {
           )}
         </div>
 
+        {/* Primary Action: Host a Skill Session */}
+        <div className="px-3 mb-3">
+          <button
+            type="button"
+            onClick={() => setHostModalOpen(true)}
+            className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-[#16845B] hover:bg-[#126b4a] shadow-sm transition-all cursor-pointer"
+          >
+            <PlusCircle className="w-4 h-4" />
+            <span>Host a Session</span>
+          </button>
+        </div>
+
         {/* Navigation Links */}
         <nav className="px-3 space-y-1">
           {mainNavItems.map((item) => {
@@ -107,51 +119,36 @@ export const Sidebar: React.FC<SidebarProps> = ({ onItemClick }) => {
         </nav>
       </div>
 
-      {/* Bottom Section: Admin Mode & User Card */}
-      <div className="p-3 border-t border-[#E2EAE6] space-y-3">
-        {/* Admin Link for Demo */}
-        <NavLink
-          to="/admin"
-          onClick={onItemClick}
-          className={({ isActive }) =>
-            `flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all border ${
-              isActive
-                ? 'bg-purple-800 text-white border-purple-800'
-                : 'bg-purple-50 text-purple-900 border-purple-200 hover:bg-purple-100'
-            }`
-          }
-        >
-          <div className="flex items-center gap-2.5">
-            <ShieldAlert className="w-4 h-4 text-purple-600" />
-            <span>Admin Dashboard</span>
-          </div>
-          <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-purple-200 text-purple-800 font-mono">
-            Demo
-          </span>
-        </NavLink>
-
+      {/* Bottom Section: User Card */}
+      <div className="p-3 border-t border-[#E2EAE6]">
         {/* User Profile Mini Card */}
-        <div className="flex items-center justify-between p-2 rounded-xl bg-[#F7FAF8] border border-[#E2EAE6]">
+        <div className="flex items-center p-2 rounded-xl bg-[#F7FAF8] border border-[#E2EAE6]">
           <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src={currentUser.avatar}
-              alt={currentUser.name}
-              className="w-8 h-8 rounded-full object-cover ring-1 ring-[#063F83]"
-            />
+            {currentUser.avatar ? (
+              <img
+                src={currentUser.avatar}
+                alt={currentUser.name}
+                className="w-8 h-8 rounded-full object-cover ring-1 ring-[#063F83] flex-shrink-0"
+              />
+            ) : (
+              <div className="w-8 h-8 rounded-full bg-[#EAF6F0] text-[#063F83] flex items-center justify-center ring-1 ring-[#063F83] flex-shrink-0">
+                <User className="w-4 h-4" />
+              </div>
+            )}
             <div className="min-w-0">
               <div className="text-xs font-bold text-[#152238] truncate">{currentUser.name}</div>
-              <div className="text-[10px] text-[#64748B] truncate">{currentUser.major}</div>
+              <div className="text-[10px] text-[#64748B] truncate">
+                {currentUser.major || 'Complete your profile'}
+              </div>
             </div>
           </div>
-          <button
-            onClick={() => switchUserRole(currentUser.role === 'admin' ? 'student' : 'admin')}
-            title="Toggle between demo student / admin roles"
-            className="text-[10px] font-bold text-[#063F83] hover:underline px-1.5 py-1"
-          >
-            Switch
-          </button>
         </div>
       </div>
+      <HostSessionDialog
+        isOpen={hostModalOpen}
+        onClose={() => setHostModalOpen(false)}
+        onSuccess={onItemClick}
+      />
     </aside>
   );
 };

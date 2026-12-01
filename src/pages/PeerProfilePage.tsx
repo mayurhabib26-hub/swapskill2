@@ -16,6 +16,7 @@ import {
   BookOpen,
   Award,
   CheckCircle2,
+  User as UserIcon,
 } from 'lucide-react';
 
 export const PeerProfilePage: React.FC = () => {
@@ -27,7 +28,29 @@ export const PeerProfilePage: React.FC = () => {
   const [bookingOpen, setBookingOpen] = useState(false);
   const [selectedSkillToBook, setSelectedSkillToBook] = useState<string | undefined>(undefined);
 
-  const peer = users.find((u) => u.id === id) || users[1]; // fallback to Maya Lin
+  const peer = users.find((u) => u.id === id) || users[0];
+  if (!peer) {
+    return (
+      <AppShell pageTitle="Student Profile">
+        <div className="bg-white rounded-3xl p-12 border border-[#E2EAE6] text-center shadow-card">
+          <UserIcon className="w-12 h-12 text-slate-300 mx-auto mb-3" />
+          <h2 className="font-heading font-bold text-lg text-[#152238]">
+            Student profile not found in database
+          </h2>
+          <p className="text-xs text-[#64748B] max-w-sm mx-auto mt-1 mb-6">
+            There are currently no matching student records in MongoDB.
+          </p>
+          <Link
+            to="/explore"
+            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-[#063F83] hover:bg-[#082B50]"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back to Explore Skills</span>
+          </Link>
+        </div>
+      </AppShell>
+    );
+  }
   const peerReviews = reviews.filter((r) => r.recipientId === peer.id);
 
   const handleMessage = () => {
@@ -56,11 +79,17 @@ export const PeerProfilePage: React.FC = () => {
         <div className="bg-white rounded-3xl p-6 sm:p-8 border border-[#E2EAE6] shadow-card">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5">
-              <img
-                src={peer.avatar}
-                alt={peer.name}
-                className="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl object-cover ring-4 ring-[#EAF6F0] shadow-sm flex-shrink-0"
-              />
+              {peer.avatar ? (
+                <img
+                  src={peer.avatar}
+                  alt={peer.name}
+                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl object-cover ring-4 ring-[#EAF6F0] shadow-sm flex-shrink-0"
+                />
+              ) : (
+                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-[#EAF6F0] text-[#063F83] flex items-center justify-center ring-4 ring-[#EAF6F0] shadow-sm flex-shrink-0">
+                  <UserIcon className="w-10 h-10" />
+                </div>
+              )}
               <div>
                 <div className="flex items-center gap-2">
                   <h1 className="text-2xl sm:text-3xl font-extrabold text-[#152238] font-heading">

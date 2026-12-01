@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 
 export const SettingsPage: React.FC = () => {
-  const { currentUser, addToast } = useApp();
+  const { currentUser, logoutUser, addToast } = useApp();
   const navigate = useNavigate();
 
   // Settings Toggles
@@ -30,8 +30,9 @@ export const SettingsPage: React.FC = () => {
   };
 
   const handleSignOut = () => {
-    addToast('Signed out', 'You have been logged out of the demo environment.', 'info');
-    navigate('/');
+    logoutUser();
+    addToast('Signed out', 'You have been logged out of your student account.', 'info');
+    navigate('/login');
   };
 
   return (

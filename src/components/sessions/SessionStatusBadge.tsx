@@ -1,9 +1,16 @@
 import React from 'react';
 import { SessionStatus } from '../../types';
-import { Clock, CheckCircle2, Lock, XCircle, AlertCircle, Sparkles } from 'lucide-react';
+import { Clock, CheckCircle2, Lock, XCircle, AlertCircle, Sparkles, Radio } from 'lucide-react';
 
 export const SessionStatusBadge: React.FC<{ status: SessionStatus }> = ({ status }) => {
   switch (status) {
+    case 'open':
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#EAF6F0] text-[#16845B] border border-[#C5E9DC]">
+          <Radio className="w-3 h-3 text-[#16845B]" />
+          <span>Open · Hosted Slot</span>
+        </span>
+      );
     case 'requested':
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">

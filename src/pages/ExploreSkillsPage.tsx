@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
 import { useApp } from '../context/AppContext';
 import { PeerCard } from '../components/skills/PeerCard';
+import { SessionCard } from '../components/sessions/SessionCard';
 import { SKILL_CATEGORIES } from '../data/mockData';
 import {
   Search,
@@ -12,10 +13,11 @@ import {
   RotateCcw,
   Sparkles,
   BookOpen,
+  Radio,
 } from 'lucide-react';
 
 export const ExploreSkillsPage: React.FC = () => {
-  const { users, currentUser } = useApp();
+  const { users, sessions, currentUser } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Search & Filters State
@@ -97,6 +99,31 @@ export const ExploreSkillsPage: React.FC = () => {
     });
   }, [users, currentUser.id, selectedCategory, searchQuery, proficiencyFilter, modeFilter, sortBy]);
 
+  // Open hosted sessions matching filters
+  const openHostedSessions = useMemo(() => {
+    return sessions.filter((s) => {
+      if (s.status !== 'open') return false;
+      if (
+        selectedCategory !== 'All' &&
+        s.skillCategory.toLowerCase() !== selectedCategory.toLowerCase()
+      ) {
+        return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const matches =
+          s.skillName.toLowerCase().includes(q) ||
+          s.teacherName.toLowerCase().includes(q) ||
+          (s.learningGoal && s.learningGoal.toLowerCase().includes(q));
+        if (!matches) return false;
+      }
+      if (modeFilter !== 'All' && s.meetingMode !== modeFilter && s.meetingMode !== 'Both') {
+        return false;
+      }
+      return true;
+    });
+  }, [sessions, selectedCategory, searchQuery, modeFilter]);
+
   const clearAllFilters = () => {
     setSelectedCategory('All');
     setSearchQuery('');
@@ -126,7 +153,7 @@ export const ExploreSkillsPage: React.FC = () => {
               Discover Your Next Skill
             </h1>
             <p className="mt-1 text-sm text-[#64748B]">
-              Connect with talented students across technical, design, and creative disciplines. Exchange 30-minute sessions with your credits.
+              Join open hosted sessions or connect 1-on-1 with talented students across technical, design, and creative disciplines.
             </p>
           </div>
 
@@ -251,6 +278,28 @@ export const ExploreSkillsPage: React.FC = () => {
             </select>
           </div>
         </div>
+
+        {/* Live Open Sessions Hosted by Students */}
+        {openHostedSessions.length > 0 && (
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#EAF6F0] text-[#16845B] border border-[#C5E9DC]">
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>Live Open Sessions ({openHostedSessions.length})</span>
+                </span>
+                <span className="text-xs text-[#64748B]">
+                  Ready-to-join 30m sessions hosted by students
+                </span>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {openHostedSessions.map((session) => (
+                <SessionCard key={session.id} session={session} />
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Results Count & Grid */}
         <div>

@@ -31,6 +31,7 @@ export const SmoothScroll: React.FC<SmoothScrollProps> = ({ children }) => {
       orientation: 'vertical',
       gestureOrientation: 'vertical',
       smoothWheel: true,
+      allowNestedScroll: true,
       wheelMultiplier: 1.0,
       touchMultiplier: 1.5,
     });

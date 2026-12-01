@@ -17,16 +17,20 @@ import {
   Coins,
   ShieldCheck,
   Check,
+  Users,
+  Sparkles,
 } from 'lucide-react';
 
 export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
   const {
     currentUser,
+    users,
     acceptSession,
     declineSession,
     cancelSession,
     markSessionCompleted,
     confirmSessionCompletion,
+    joinHostedSession,
     startOrGetConversation,
   } = useApp();
 
@@ -35,11 +39,31 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
 
   const isTeacher = session.teacherId === currentUser.id;
   const isLearner = session.learnerId === currentUser.id;
+  const isOpenHosted = session.status === 'open';
 
-  const partnerName = isTeacher ? session.learnerName : session.teacherName;
-  const partnerAvatar = isTeacher ? session.learnerAvatar : session.teacherAvatar;
-  const partnerRole = isTeacher ? 'Student / Learner' : 'Teacher / Mentor';
   const partnerId = isTeacher ? session.learnerId : session.teacherId;
+  const hostUser = users.find((u) => u.id === session.teacherId);
+  const partnerUser = partnerId ? users.find((u) => u.id === partnerId) : undefined;
+
+  const partnerName = isOpenHosted
+    ? isTeacher
+      ? session.teacherName || currentUser.name
+      : session.teacherName
+    : isTeacher
+    ? session.learnerName
+    : session.teacherName;
+  const partnerAvatar = isOpenHosted
+    ? (isTeacher ? currentUser.avatar : hostUser?.avatar) || session.teacherAvatar
+    : isTeacher
+    ? partnerUser?.avatar || session.learnerAvatar
+    : partnerUser?.avatar || session.teacherAvatar;
+  const partnerRole = isOpenHosted
+    ? isTeacher
+      ? 'Your Hosted Session'
+      : 'Host / Mentor'
+    : isTeacher
+    ? 'Student / Learner'
+    : 'Teacher / Mentor';
 
   const handleMessagePartner = () => {
     const convId = startOrGetConversation(partnerId);
@@ -53,11 +77,17 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
           {/* Header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E2EAE6] min-w-0">
             <div className="flex items-center gap-3 min-w-0 flex-1">
-              <img
-                src={partnerAvatar}
-                alt={partnerName}
-                className="w-11 h-11 rounded-full object-cover ring-2 ring-[#063F83]/15 flex-shrink-0"
-              />
+              {partnerAvatar ? (
+                <img
+                  src={partnerAvatar}
+                  alt={partnerName}
+                  className="w-11 h-11 rounded-full object-cover ring-2 ring-[#063F83]/15 flex-shrink-0"
+                />
+              ) : (
+                <div className="w-11 h-11 rounded-full bg-[#EAF6F0] border border-[#C5E9DC] text-[#16845B] flex items-center justify-center flex-shrink-0">
+                  <Users className="w-5 h-5" />
+                </div>
+              )}
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h4 className="font-heading font-bold text-sm sm:text-base text-[#152238] truncate">
@@ -68,7 +98,8 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
                   </span>
                 </div>
                 <p className="text-xs text-[#64748B] truncate">
-                  {isTeacher ? 'Requested by' : 'Teaching'}: <span className="font-medium text-[#152238]">{session.skillName}</span>
+                  {isOpenHosted ? (isTeacher ? 'Hosting' : 'Hosted Session') : isTeacher ? 'Requested by' : 'Teaching'}:{' '}
+                  <span className="font-medium text-[#152238]">{session.skillName}</span>
                 </p>
               </div>
             </div>
@@ -112,6 +143,17 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
           )}
 
           {/* Status Note or Escrow banner */}
+          {isOpenHosted && (
+            <div className="p-2.5 rounded-xl bg-[#F0F5FA] border border-[#DDE9F4] text-xs text-[#063F83] flex items-center justify-between mb-4">
+              <span className="flex items-center gap-1.5 font-medium">
+                <Sparkles className="w-4 h-4 text-[#16845B] flex-shrink-0" />
+                {isTeacher
+                  ? 'Live in Explore Skills — waiting for a student to join (+1 credit on completion).'
+                  : 'Open 30-min hosted slot — join now to reserve with 1 credit in escrow.'}
+              </span>
+            </div>
+          )}
+
           {session.status === 'accepted' && (
             <div className="p-2.5 rounded-xl bg-[#EAF6F0] border border-[#C5E9DC] text-xs text-[#063F83] flex items-center justify-between mb-4">
               <span className="flex items-center gap-1.5 font-medium">
@@ -151,15 +193,41 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
 
         {/* Footer Actions */}
         <div className="pt-4 border-t border-[#E2EAE6] flex flex-wrap items-center justify-between gap-2.5">
-          <button
-            onClick={handleMessagePartner}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-[#063F83] hover:bg-[#EAF6F0] transition-colors"
-          >
-            <MessageSquare className="w-3.5 h-3.5" />
-            <span>Message {partnerName.split(' ')[0]}</span>
-          </button>
+          {partnerId ? (
+            <button
+              onClick={handleMessagePartner}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-[#063F83] hover:bg-[#EAF6F0] transition-colors"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Message {partnerName.split(' ')[0]}</span>
+            </button>
+          ) : (
+            <span className="text-[11px] font-medium text-[#64748B] inline-flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5 text-[#16845B]" />
+              <span>Awaiting student registration</span>
+            </span>
+          )}
 
           <div className="flex items-center gap-2">
+            {/* If Open Hosted Session */}
+            {isOpenHosted && isTeacher && (
+              <button
+                onClick={() => cancelSession(session.id)}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold text-rose-700 hover:bg-rose-50 transition-colors"
+              >
+                Cancel Hosted Session
+              </button>
+            )}
+            {isOpenHosted && !isTeacher && (
+              <button
+                onClick={() => joinHostedSession(session.id)}
+                className="px-4 py-1.5 rounded-lg text-xs font-bold text-white bg-[#16845B] hover:bg-[#126b4a] shadow-sm transition-all flex items-center gap-1.5"
+              >
+                <Coins className="w-3.5 h-3.5 text-[#C5E9DC]" />
+                <span>Join Session (1 Credit)</span>
+              </button>
+            )}
+
             {/* If Incoming Request & Current User is Teacher */}
             {session.status === 'requested' && isTeacher && (
               <>

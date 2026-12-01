@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Logo } from '../components/layout/Logo';
 import { useApp } from '../context/AppContext';
+import { HostSessionDialog } from '../components/sessions/HostSessionDialog';
 import confetti from 'canvas-confetti';
 import {
   CheckCircle,
@@ -17,6 +18,7 @@ import {
   Clock,
   ShieldCheck,
   Check,
+  PlusCircle,
 } from 'lucide-react';
 import { SKILL_CATEGORIES } from '../data/mockData';
 
@@ -27,27 +29,26 @@ export const OnboardingPage: React.FC = () => {
   const [step, setStep] = useState(1);
 
   // Form State
-  const [university, setUniversity] = useState(currentUser.university || 'State Polytechnic Institute');
-  const [major, setMajor] = useState(currentUser.major || 'Computer Science');
-  const [year, setYear] = useState(currentUser.year || 'Junior (3rd Year)');
-  const [bio, setBio] = useState(
-    currentUser.bio || 'Passionate student eager to teach programming and learn UI/UX design.'
-  );
+  const [university, setUniversity] = useState(currentUser.university || '');
+  const [major, setMajor] = useState(currentUser.major || '');
+  const [year, setYear] = useState(currentUser.year || 'Freshman (1st Year)');
+  const [bio, setBio] = useState(currentUser.bio || '');
 
-  const [teachSkill, setTeachSkill] = useState('Java & Data Structures');
+  const [teachSkill, setTeachSkill] = useState('');
   const [teachCategory, setTeachCategory] = useState('Programming');
-  const [teachProficiency, setTeachProficiency] = useState<'Beginner' | 'Intermediate' | 'Advanced' | 'Expert'>('Advanced');
-  const [teachDesc, setTeachDesc] = useState('OOP fundamentals, linked lists, trees, and algorithmic problem solving.');
+  const [teachProficiency, setTeachProficiency] = useState<'Beginner' | 'Intermediate' | 'Advanced' | 'Expert'>('Intermediate');
+  const [teachDesc, setTeachDesc] = useState('');
 
-  const [learnSkill, setLearnSkill] = useState('UI/UX Design in Figma');
+  const [learnSkill, setLearnSkill] = useState('');
   const [learnCategory, setLearnCategory] = useState('UI/UX Design');
-  const [learnGoal, setLearnGoal] = useState('Build responsive prototypes and component libraries for web applications.');
+  const [learnGoal, setLearnGoal] = useState('');
 
   const [language, setLanguage] = useState('English (Fluent)');
   const [preferredMode, setPreferredMode] = useState<'Online' | 'On-Campus' | 'Both'>('Both');
   const [selectedDays, setSelectedDays] = useState<string[]>(['Tuesday', 'Thursday', 'Saturday']);
 
   const [isCompleted, setIsCompleted] = useState(false);
+  const [hostModalOpen, setHostModalOpen] = useState(false);
 
   const toggleDay = (day: string) => {
     if (selectedDays.includes(day)) {
@@ -59,30 +60,34 @@ export const OnboardingPage: React.FC = () => {
 
   const handleFinish = () => {
     updateCurrentUserProfile({
-      university,
-      major,
+      university: university.trim(),
+      major: major.trim(),
       year,
-      bio,
-      skillsTeaching: [
-        {
-          id: 'teach_ob_' + Date.now(),
-          skillName: teachSkill,
-          category: teachCategory,
-          proficiency: teachProficiency,
-          description: teachDesc,
-          sessionCount: 0,
-        },
-      ],
-      skillsLearning: [
-        {
-          id: 'learn_ob_' + Date.now(),
-          skillName: learnSkill,
-          category: learnCategory,
-          targetLevel: 'Intermediate',
-          goalDescription: learnGoal,
-        },
-      ],
-      languages: [language],
+      bio: bio.trim(),
+      skillsTeaching: teachSkill.trim()
+        ? [
+            {
+              id: 'teach_ob_' + Date.now(),
+              skillName: teachSkill.trim(),
+              category: teachCategory,
+              proficiency: teachProficiency,
+              description: teachDesc.trim(),
+              sessionCount: 0,
+            },
+          ]
+        : [],
+      skillsLearning: learnSkill.trim()
+        ? [
+            {
+              id: 'learn_ob_' + Date.now(),
+              skillName: learnSkill.trim(),
+              category: learnCategory,
+              targetLevel: 'Intermediate',
+              goalDescription: learnGoal.trim(),
+            },
+          ]
+        : [],
+      languages: language.trim() ? [language.trim()] : ['English'],
       availability: selectedDays.map((d) => ({
         day: d as any,
         timeSlots: ['4:00 PM - 4:30 PM', '5:00 PM - 5:30 PM'],
@@ -180,6 +185,14 @@ export const OnboardingPage: React.FC = () => {
 
               <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3">
                 <button
+                  type="button"
+                  onClick={() => setHostModalOpen(true)}
+                  className="w-full sm:w-auto px-6 py-3.5 rounded-xl font-bold text-white bg-[#16845B] hover:bg-[#126b4a] shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  <span>Host Your First Session</span>
+                </button>
+                <button
                   onClick={() => navigate('/dashboard')}
                   className="w-full sm:w-auto px-6 py-3.5 rounded-xl font-bold text-white bg-[#063F83] hover:bg-[#082B50] shadow-sm transition-all flex items-center justify-center gap-2"
                 >
@@ -193,6 +206,11 @@ export const OnboardingPage: React.FC = () => {
                   <span>Browse Peer Skills</span>
                 </button>
               </div>
+              <HostSessionDialog
+                isOpen={hostModalOpen}
+                onClose={() => setHostModalOpen(false)}
+                onSuccess={() => navigate('/sessions')}
+              />
             </div>
           ) : (
             <div>

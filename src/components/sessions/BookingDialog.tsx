@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { User, Session } from '../../types';
 import { useApp } from '../../context/AppContext';
 import {
@@ -40,6 +41,15 @@ export const BookingDialog: React.FC<BookingDialogProps> = ({
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -73,9 +83,18 @@ export const BookingDialog: React.FC<BookingDialogProps> = ({
     }, 600);
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in">
-      <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-elevated border border-[#E2EAE6] relative max-h-[90vh] overflow-y-auto">
+  return createPortal(
+    <div
+      data-lenis-prevent
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in"
+    >
+      <div
+        data-lenis-prevent
+        className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-elevated border border-[#E2EAE6] relative max-h-[90vh] overflow-y-auto overscroll-contain"
+      >
         {/* Close Button */}
         <button
           onClick={onClose}
@@ -280,6 +299,7 @@ export const BookingDialog: React.FC<BookingDialogProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

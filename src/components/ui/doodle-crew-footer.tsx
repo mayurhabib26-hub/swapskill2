@@ -294,7 +294,6 @@ const DEFAULT_COLUMNS: FooterColumn[] = [
       { label: "Credit Wallet & Escrow", href: "/credits" },
       { label: "Student Dashboard", href: "/dashboard" },
       { label: "30-Min Sessions", href: "/sessions" },
-      { label: "Demo Admin Panel", href: "/admin" },
     ],
   },
   {
@@ -1399,4 +1398,4 @@ const CSS =
   "@media (max-width:480px){.dcf-btn{height:42px;font-size:13.5px;padding:0 16px 0 13px}.dcf-bubble{font-size:12px;padding:6px 10px}.dcf-totop span{display:none}}" +
   "@media (prefers-reduced-motion:reduce){.dcf *,.dcf *::before,.dcf *::after{animation:none!important;transition:none!important}.dcf .dcf-letter,.dcf .dcf-arrive,.dcf .dcf-word,.dcf .dcf-pop,.dcf .dcf-rise,.dcf .dcf-fade,.dcf .dcf-doodle-in{opacity:1!important}.dcf .dcf-draw{stroke-dashoffset:0!important}.dcf .dcf-dust{opacity:0!important}}"
 
-export { DoodleCrewFooter }
+export { DoodleCrewFooter }

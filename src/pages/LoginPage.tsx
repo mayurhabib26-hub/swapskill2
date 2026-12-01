@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { Eye, EyeOff, Mail, Lock } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -30,15 +30,25 @@ const ART_SLIDES = [
 ];
 
 export const LoginPage: React.FC = () => {
-  const [email, setEmail] = useState('alex.chen@campus.edu');
-  const [password, setPassword] = useState('password123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [activeSlide, setActiveSlide] = useState(0);
 
   const navigate = useNavigate();
-  const { addToast, switchUserRole } = useApp();
+  const location = useLocation();
+  const { addToast, loginWithCredentials, isAuthenticated } = useApp();
+
+  const redirectTo = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || '/dashboard';
+  const redirectedFromProtected = Boolean((location.state as { from?: unknown } | null)?.from);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      navigate(redirectTo, { replace: true });
+    }
+  }, [isAuthenticated, navigate, redirectTo]);
 
   // Subtle auto-advance for fluid art carousel
   useEffect(() => {
@@ -48,7 +58,7 @@ export const LoginPage: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
@@ -58,21 +68,23 @@ export const LoginPage: React.FC = () => {
     }
 
     setIsLoading(true);
-    setTimeout(() => {
+    try {
+      const user = await loginWithCredentials(email, password);
+      addToast(
+        `Welcome back, ${user.name.split(' ')[0]}!`,
+        `Signed in (${user.creditsAvailable} credits available).`,
+        'success'
+      );
+      navigate(redirectTo, { replace: true });
+    } catch (err: any) {
+      setError(err?.message || 'Invalid email or password.');
+    } finally {
       setIsLoading(false);
-      addToast('Welcome back, Alex!', 'Signed in successfully. 2 credits ready in your wallet.', 'success');
-      navigate('/dashboard');
-    }, 500);
+    }
   };
 
-  const quickDemoLogin = (role: 'student' | 'admin') => {
-    switchUserRole(role);
-    addToast(
-      role === 'admin' ? 'Signed in as Demo Admin' : 'Signed in as Alex Chen',
-      'Demo student session active.',
-      'success'
-    );
-    navigate(role === 'admin' ? '/admin' : '/dashboard');
+  const quickDemoLogin = () => {
+    addToast('Email Sign In Required', 'Please sign in with your registered email & password, or create an account.', 'info');
   };
 
   return (
@@ -95,25 +107,14 @@ export const LoginPage: React.FC = () => {
             </span>
           </Link>
 
-          {/* Quick Demo Access Pills */}
+          {/* Sign Up Header Link */}
           <div className="flex items-center gap-1.5 text-[11px]">
-            <span className="text-slate-400 hidden sm:inline mr-1">Demo login:</span>
-            <button
-              type="button"
-              onClick={() => quickDemoLogin('student')}
-              className="px-2.5 py-1 rounded-lg bg-[#EFF6FF] text-[#2563EB] font-bold hover:bg-[#DBEAFE] transition-colors cursor-pointer"
-              title="Sign in instantly as student Alex Chen"
+            <Link
+              to="/signup"
+              className="px-2.5 py-1 rounded-lg bg-[#EFF6FF] text-[#2563EB] font-bold hover:bg-[#DBEAFE] transition-colors"
             >
-              Student
-            </button>
-            <button
-              type="button"
-              onClick={() => quickDemoLogin('admin')}
-              className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold hover:bg-slate-200 transition-colors cursor-pointer"
-              title="Sign in as Administrator"
-            >
-              Admin
-            </button>
+              Create Account
+            </Link>
           </div>
         </div>
 
@@ -127,6 +128,12 @@ export const LoginPage: React.FC = () => {
               Sign In to SwapSkill
             </h1>
           </div>
+
+          {redirectedFromProtected && !error && (
+            <div className="mb-5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium">
+              Please sign in or create a student account to access this section.
+            </div>
+          )}
 
           {error && (
             <div className="mb-5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
@@ -231,7 +238,7 @@ export const LoginPage: React.FC = () => {
             {/* Facebook */}
             <button
               type="button"
-              onClick={() => quickDemoLogin('student')}
+              onClick={quickDemoLogin}
               className="h-11 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center justify-center transition-all cursor-pointer group shadow-2xs"
               aria-label="Sign in with Facebook"
             >
@@ -243,7 +250,7 @@ export const LoginPage: React.FC = () => {
             {/* Google */}
             <button
               type="button"
-              onClick={() => quickDemoLogin('student')}
+              onClick={quickDemoLogin}
               className="h-11 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center justify-center transition-all cursor-pointer group shadow-2xs"
               aria-label="Sign in with Google"
             >
@@ -258,7 +265,7 @@ export const LoginPage: React.FC = () => {
             {/* Apple */}
             <button
               type="button"
-              onClick={() => quickDemoLogin('student')}
+              onClick={quickDemoLogin}
               className="h-11 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center justify-center transition-all cursor-pointer group shadow-2xs"
               aria-label="Sign in with Apple"
             >

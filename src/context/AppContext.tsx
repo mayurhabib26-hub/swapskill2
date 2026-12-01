@@ -8,19 +8,32 @@ import {
   Message,
   Review,
   DisputeReport,
+  ProficiencyLevel,
 } from '../types';
-import {
-  CURRENT_USER,
-  MOCK_USERS,
-  INITIAL_SESSIONS,
-  INITIAL_TRANSACTIONS,
-  INITIAL_CONVERSATIONS,
-  INITIAL_MESSAGES,
-  INITIAL_REVIEWS,
-  INITIAL_DISPUTES,
-} from '../data/mockData';
-import { api } from '../lib/api';
+import { api, getAuthToken, setAuthToken } from '../lib/api';
 import { socket } from '../lib/socket';
+
+const EMPTY_STUDENT_USER: User = {
+  id: '',
+  name: 'Guest Student',
+  email: '',
+  avatar: '',
+  role: 'student',
+  university: '',
+  major: '',
+  year: 'Freshman (1st Year)',
+  bio: '',
+  rating: 5.0,
+  reviewCount: 0,
+  creditsAvailable: 0,
+  creditsHeld: 0,
+  skillsTeaching: [],
+  skillsLearning: [],
+  languages: ['English'],
+  availability: [],
+  joinedDate: '',
+  verifiedStudent: false,
+};
 
 export interface ToastMessage {
   id: string;
@@ -34,6 +47,19 @@ export interface TypingState {
   userName: string;
 }
 
+export interface HostSessionInput {
+  skillName: string;
+  skillCategory: string;
+  scheduledDate: string;
+  scheduledTime: string;
+  meetingMode: 'Online' | 'On-Campus';
+  meetingLocationOrLink?: string;
+  learningGoal?: string;
+  notes?: string;
+  proficiency?: ProficiencyLevel;
+  addToProfileSkills?: boolean;
+}
+
 interface AppContextType {
   currentUser: User;
   users: User[];
@@ -45,11 +71,20 @@ interface AppContextType {
   disputes: DisputeReport[];
   toasts: ToastMessage[];
   isMongoConnected: boolean;
+  isDbLoading: boolean;
+  isAuthenticated: boolean;
+  isAuthChecking: boolean;
   isSocketConnected: boolean;
   onlineUserIds: string[];
   typingUsers: Record<string, TypingState | null>;
   addToast: (title: string, description?: string, type?: ToastMessage['type']) => void;
   removeToast: (id: string) => void;
+  registerStudent: (name: string, email: string, password: string) => Promise<User>;
+  loginWithCredentials: (email: string, password: string) => Promise<User>;
+  logoutUser: () => void;
+  refreshFromDatabase: () => Promise<void>;
+  hostSession: (input: HostSessionInput) => Promise<void>;
+  joinHostedSession: (sessionId: string) => Promise<void>;
   requestSession: (booking: Omit<Session, 'id' | 'createdAt' | 'status' | 'creditCost' | 'creditHeld' | 'teacherConfirmed' | 'learnerConfirmed'>) => void;
   acceptSession: (sessionId: string) => void;
   declineSession: (sessionId: string) => void;
@@ -71,48 +106,19 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [currentUser, setCurrentUser] = useState<User>(() => {
-    const saved = localStorage.getItem('swapskill_current_user');
-    return saved ? JSON.parse(saved) : CURRENT_USER;
-  });
-
-  const [users, setUsers] = useState<User[]>(() => {
-    const saved = localStorage.getItem('swapskill_users');
-    return saved ? JSON.parse(saved) : MOCK_USERS;
-  });
-
-  const [sessions, setSessions] = useState<Session[]>(() => {
-    const saved = localStorage.getItem('swapskill_sessions');
-    return saved ? JSON.parse(saved) : INITIAL_SESSIONS;
-  });
-
-  const [transactions, setTransactions] = useState<CreditTransaction[]>(() => {
-    const saved = localStorage.getItem('swapskill_transactions');
-    return saved ? JSON.parse(saved) : INITIAL_TRANSACTIONS;
-  });
-
-  const [conversations, setConversations] = useState<Conversation[]>(() => {
-    const saved = localStorage.getItem('swapskill_conversations');
-    return saved ? JSON.parse(saved) : INITIAL_CONVERSATIONS;
-  });
-
-  const [messages, setMessages] = useState<Record<string, Message[]>>(() => {
-    const saved = localStorage.getItem('swapskill_messages');
-    return saved ? JSON.parse(saved) : INITIAL_MESSAGES;
-  });
-
-  const [reviews, setReviews] = useState<Review[]>(() => {
-    const saved = localStorage.getItem('swapskill_reviews');
-    return saved ? JSON.parse(saved) : INITIAL_REVIEWS;
-  });
-
-  const [disputes, setDisputes] = useState<DisputeReport[]>(() => {
-    const saved = localStorage.getItem('swapskill_disputes');
-    return saved ? JSON.parse(saved) : INITIAL_DISPUTES;
-  });
+  const [currentUser, setCurrentUser] = useState<User>(EMPTY_STUDENT_USER);
+  const [users, setUsers] = useState<User[]>([]);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [transactions, setTransactions] = useState<CreditTransaction[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [messages, setMessages] = useState<Record<string, Message[]>>({});
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [disputes, setDisputes] = useState<DisputeReport[]>([]);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [isMongoConnected, setIsMongoConnected] = useState<boolean>(false);
+  const [isDbLoading, setIsDbLoading] = useState<boolean>(true);
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(() => Boolean(getAuthToken()));
   const [isSocketConnected, setIsSocketConnected] = useState<boolean>(socket.connected);
   const [onlineUserIds, setOnlineUserIds] = useState<string[]>([]);
   const [typingUsers, setTypingUsers] = useState<Record<string, TypingState | null>>({});
@@ -134,51 +140,116 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 4500);
   }, [removeToast]);
 
-  // Fetch live state from MongoDB on initial mount
-  useEffect(() => {
-    let isMounted = true;
-    const loadFromMongoDB = async () => {
+  const loadFromMongoDB = useCallback(async (): Promise<boolean> => {
+    try {
+      const health = await api.checkHealth();
+      const dbOk = health.status === 'ok';
+      setIsMongoConnected(dbOk);
+
+      const token = getAuthToken();
+      if (!token) {
+        setCurrentUser(EMPTY_STUDENT_USER);
+        setIsDbLoading(false);
+        setIsAuthChecking(false);
+        return dbOk;
+      }
+
+      if (!dbOk) {
+        setIsDbLoading(false);
+        return false;
+      }
+
+      // Verify existing auth token against database
       try {
-        const health = await api.checkHealth();
-        if (health.status === 'ok') {
-          if (isMounted) setIsMongoConnected(true);
-
-          const [uList, sList, tList, cList, mMap, rList, dList] = await Promise.all([
-            api.getUsers().catch(() => null),
-            api.getSessions().catch(() => null),
-            api.getTransactions().catch(() => null),
-            api.getConversations().catch(() => null),
-            api.getAllMessages().catch(() => null),
-            api.getReviews().catch(() => null),
-            api.getDisputes().catch(() => null),
-          ]);
-
-          if (isMounted) {
-            if (uList && uList.length > 0) {
-              setUsers(uList);
-              const foundCurrent = uList.find((u) => u.id === currentUserRef.current.id);
-              if (foundCurrent) {
-                setCurrentUser(foundCurrent);
-              }
-            }
-            if (sList && sList.length > 0) setSessions(sList);
-            if (tList && tList.length > 0) setTransactions(tList);
-            if (cList && cList.length > 0) setConversations(cList);
-            if (mMap && Object.keys(mMap).length > 0) setMessages(mMap);
-            if (rList && rList.length > 0) setReviews(rList);
-            if (dList && dList.length > 0) setDisputes(dList);
-          }
+        const me = await api.getMe();
+        setCurrentUser(me.user);
+      } catch (authErr: any) {
+        if (authErr?.status === 401 || authErr?.status === 404) {
+          setAuthToken(null);
+          setCurrentUser(EMPTY_STUDENT_USER);
+          setUsers([]);
+          setSessions([]);
+          setTransactions([]);
+          setConversations([]);
+          setMessages({});
+          setReviews([]);
+          setDisputes([]);
+          setIsDbLoading(false);
+          setIsAuthChecking(false);
+          return true;
         }
-      } catch (err) {
-        console.info('[MongoDB] Backend API not reached; using active cache:', err);
+        throw authErr;
+      }
+
+      const [uList, sList, tList, cList, mMap, rList, dList] = await Promise.all([
+        api.getUsers().catch(() => null),
+        api.getSessions().catch(() => null),
+        api.getTransactions().catch(() => null),
+        api.getConversations().catch(() => null),
+        api.getAllMessages().catch(() => null),
+        api.getReviews().catch(() => null),
+        api.getDisputes().catch(() => null),
+      ]);
+
+      if (uList) setUsers(uList);
+      if (sList) setSessions(sList);
+      if (tList) setTransactions(tList);
+      if (cList) setConversations(cList);
+      if (mMap) setMessages(mMap);
+      if (rList) setReviews(rList);
+      if (dList) setDisputes(dList);
+      setIsDbLoading(false);
+      setIsAuthChecking(false);
+      return true;
+    } catch (err) {
+      console.info('[MongoDB] Backend API not reached yet:', err);
+      setIsMongoConnected(false);
+      setIsDbLoading(false);
+      setIsAuthChecking(false);
+      return false;
+    }
+  }, []);
+
+  // Remove stale legacy mock-data localStorage caches & fetch live state from MongoDB
+  useEffect(() => {
+    const legacyKeys = [
+      'swapskill_current_user',
+      'swapskill_users',
+      'swapskill_sessions',
+      'swapskill_transactions',
+      'swapskill_conversations',
+      'swapskill_messages',
+      'swapskill_reviews',
+      'swapskill_disputes',
+    ];
+    for (const key of legacyKeys) {
+      try {
+        localStorage.removeItem(key);
+      } catch {}
+    }
+
+    let isMounted = true;
+    let retryTimer: ReturnType<typeof setInterval> | null = null;
+
+    const init = async () => {
+      const ok = await loadFromMongoDB();
+      if (!ok && isMounted) {
+        retryTimer = setInterval(async () => {
+          const connected = await loadFromMongoDB();
+          if (connected && retryTimer) {
+            clearInterval(retryTimer);
+            retryTimer = null;
+          }
+        }, 3000);
       }
     };
 
-    loadFromMongoDB();
+    init();
     return () => {
       isMounted = false;
+      if (retryTimer) clearInterval(retryTimer);
     };
-  }, []);
+  }, [loadFromMongoDB]);
 
   // Wire Socket.IO real-time event listeners
   useEffect(() => {
@@ -270,7 +341,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (prev.some((s) => s.id === newSession.id)) return prev;
         return [newSession, ...prev];
       });
-      if (newSession.teacherId === currentUserRef.current.id) {
+      if (newSession.status === 'open') {
+        if (newSession.teacherId !== currentUserRef.current.id) {
+          addToast(
+            'New student session hosted!',
+            `${newSession.teacherName} is hosting ${newSession.skillName}.`,
+            'info'
+          );
+        }
+      } else if (newSession.teacherId === currentUserRef.current.id) {
         addToast(
           'New live session request!',
           `${newSession.learnerName} requested ${newSession.skillName}.`,
@@ -285,6 +364,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
     };
 
+    const onUserCreated = (newUser: User) => {
+      setUsers((prev) => {
+        if (prev.some((u) => u.id === newUser.id)) return prev;
+        return [newUser, ...prev];
+      });
+    };
+
+    const onUserUpdated = (updated: User) => {
+      setUsers((prev) =>
+        prev.map((u) => (u.id === updated.id ? { ...u, ...updated } : u))
+      );
+      if (updated.id === currentUserRef.current.id) {
+        setCurrentUser((prev) => ({ ...prev, ...updated }));
+      }
+    };
+
+    const onDbReady = () => {
+      loadFromMongoDB();
+    };
+
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('users:online', onOnlineUsers);
@@ -294,6 +393,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     socket.on('conversation:created', onConversationCreated);
     socket.on('session:created', onSessionCreated);
     socket.on('session:updated', onSessionUpdated);
+    socket.on('user:created', onUserCreated);
+    socket.on('user:updated', onUserUpdated);
+    socket.on('db:ready', onDbReady);
 
     if (socket.connected) {
       onConnect();
@@ -309,8 +411,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       socket.off('conversation:created', onConversationCreated);
       socket.off('session:created', onSessionCreated);
       socket.off('session:updated', onSessionUpdated);
+      socket.off('user:created', onUserCreated);
+      socket.off('user:updated', onUserUpdated);
+      socket.off('db:ready', onDbReady);
     };
-  }, [addToast]);
+  }, [addToast, loadFromMongoDB]);
 
   // Re-register online presence whenever currentUser.id changes
   useEffect(() => {
@@ -319,85 +424,256 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [currentUser.id]);
 
-  // Persist cache with safety checks
+  // Persist active user ID only (all records live in MongoDB)
   useEffect(() => {
     try {
-      localStorage.setItem('swapskill_current_user', JSON.stringify(currentUser));
+      if (currentUser.id) {
+        localStorage.setItem('swapskill_current_user_id', currentUser.id);
+      } else {
+        localStorage.removeItem('swapskill_current_user_id');
+      }
     } catch (e) {
-      console.warn('[Storage] Quota exceeded writing swapskill_current_user:', e);
+      console.warn('[Storage] Error saving current user id:', e);
     }
-  }, [currentUser]);
+  }, [currentUser.id]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('swapskill_users', JSON.stringify(users));
-    } catch (e) {
-      console.warn('[Storage] Quota exceeded writing swapskill_users:', e);
-    }
-  }, [users]);
+  const registerStudent = async (name: string, email: string, password: string): Promise<User> => {
+    const { user, token } = await api.signup({ name, email, password });
+    setAuthToken(token);
+    setCurrentUser(user);
+    setIsAuthChecking(false);
+    await loadFromMongoDB();
+    return user;
+  };
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('swapskill_sessions', JSON.stringify(sessions));
-    } catch (e) {
-      console.warn('[Storage] Quota exceeded writing swapskill_sessions:', e);
-    }
-  }, [sessions]);
+  const loginWithCredentials = async (email: string, password: string): Promise<User> => {
+    const { user, token } = await api.login({ email, password });
+    setAuthToken(token);
+    setCurrentUser(user);
+    setIsAuthChecking(false);
+    await loadFromMongoDB();
+    return user;
+  };
 
-  useEffect(() => {
+  const logoutUser = () => {
+    setAuthToken(null);
+    setCurrentUser(EMPTY_STUDENT_USER);
+    setUsers([]);
+    setSessions([]);
+    setTransactions([]);
+    setConversations([]);
+    setMessages({});
+    setReviews([]);
+    setDisputes([]);
     try {
-      localStorage.setItem('swapskill_transactions', JSON.stringify(transactions));
-    } catch (e) {
-      console.warn('[Storage] Quota exceeded writing swapskill_transactions:', e);
-    }
-  }, [transactions]);
+      localStorage.removeItem('swapskill_current_user_id');
+    } catch {}
+  };
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('swapskill_conversations', JSON.stringify(conversations));
-    } catch (e) {
-      console.warn('[Storage] Quota exceeded writing swapskill_conversations:', e);
-    }
-  }, [conversations]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('swapskill_messages', JSON.stringify(messages));
-    } catch (e) {
-      console.warn('[Storage] Quota exceeded writing swapskill_messages:', e);
-    }
-  }, [messages]);
+  const refreshFromDatabase = async () => {
+    await loadFromMongoDB();
+  };
 
   const switchUserRole = (role: 'student' | 'admin') => {
+    if (!currentUserRef.current.id) return;
     setCurrentUser((prev) => {
       const next = { ...prev, role };
       api.updateUser(prev.id, { role }).catch(() => {});
       return next;
     });
-    addToast(
-      role === 'admin' ? 'Switched to Demo Admin Mode' : 'Switched to Student Mode',
-      role === 'admin' ? 'Full platform monitoring and dispute resolution enabled.' : "Viewing from Alex Chen's perspective.",
-      'info'
-    );
   };
 
   const updateCurrentUserProfile = async (updated: Partial<User>) => {
-    const currentId = currentUserRef.current.id;
+    let currentId = currentUserRef.current.id;
+    let isNewUser = false;
+    if (!currentId) {
+      currentId = 'usr_' + Date.now();
+      isNewUser = true;
+    }
+
+    const nextUser: User = {
+      ...currentUserRef.current,
+      ...updated,
+      id: currentId,
+      creditsAvailable: isNewUser ? 2 : currentUserRef.current.creditsAvailable,
+      joinedDate:
+        currentUserRef.current.joinedDate ||
+        new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
+    };
+
     // 1. Optimistic React state update
-    setCurrentUser((prev) => ({ ...prev, ...updated }));
+    setCurrentUser(nextUser);
     setUsers((uList) =>
-      uList.map((u) => (u.id === currentId ? { ...u, ...updated } : u))
+      uList.some((u) => u.id === currentId)
+        ? uList.map((u) => (u.id === currentId ? nextUser : u))
+        : [nextUser, ...uList]
     );
+    try {
+      localStorage.setItem('swapskill_current_user_id', currentId);
+    } catch {}
 
     // 2. Persist to MongoDB Atlas
     try {
-      await api.updateUser(currentId, updated);
-      addToast('Profile updated successfully!', 'Your changes and photo have been saved to MongoDB.', 'success');
+      await api.updateUser(currentId, isNewUser ? nextUser : updated);
+      addToast('Profile updated successfully!', 'Your changes have been saved to MongoDB.', 'success');
     } catch (err: any) {
       console.error('MongoDB sync error:', err);
       addToast('Save Warning', 'Could not sync update to database: ' + (err.message || ''), 'error');
       throw err;
     }
+  };
+
+  // 0A. Host an Open Session for Other Students
+  const hostSession = async (input: HostSessionInput) => {
+    const host = currentUserRef.current;
+    if (!host.id) {
+      addToast(
+        'Sign up or create profile first',
+        'Please create your student profile before hosting a session.',
+        'warning'
+      );
+      throw new Error('No active student profile in database.');
+    }
+    const meetingLocationOrLink =
+      input.meetingLocationOrLink?.trim() ||
+      (input.meetingMode === 'Online'
+        ? 'https://meet.google.com/swp-' + Math.random().toString(36).substring(2, 8)
+        : 'Campus Library · Study Room');
+
+    const newSession: Session = {
+      id: 'ses_' + Date.now(),
+      teacherId: host.id,
+      teacherName: host.name,
+      teacherAvatar: host.avatar,
+      learnerId: '',
+      learnerName: 'Open for Students',
+      learnerAvatar: '',
+      skillName: input.skillName.trim(),
+      skillCategory: input.skillCategory,
+      scheduledDate: input.scheduledDate,
+      scheduledTime: input.scheduledTime,
+      durationMinutes: 30,
+      meetingMode: input.meetingMode,
+      meetingLocationOrLink,
+      status: 'open',
+      creditCost: 1,
+      creditHeld: false,
+      teacherConfirmed: false,
+      learnerConfirmed: false,
+      createdAt: new Date().toISOString(),
+      learningGoal: input.learningGoal?.trim() || `30-minute peer mentoring session on ${input.skillName.trim()}.`,
+      notes: input.notes?.trim() || '',
+    };
+
+    setSessions((prev) => [newSession, ...prev]);
+
+    try {
+      await api.createSession(newSession);
+    } catch (err) {
+      console.error('MongoDB sync error creating hosted session:', err);
+    }
+
+    if (input.addToProfileSkills) {
+      const alreadyTeaches = host.skillsTeaching.some(
+        (st) => st.skillName.toLowerCase() === input.skillName.trim().toLowerCase()
+      );
+      if (!alreadyTeaches) {
+        const nextTeaching = [
+          ...host.skillsTeaching,
+          {
+            id: 'ts_' + Date.now(),
+            skillName: input.skillName.trim(),
+            category: input.skillCategory,
+            proficiency: input.proficiency || 'Intermediate',
+            description:
+              input.learningGoal?.trim() ||
+              `Peer mentoring session covering ${input.skillName.trim()}.`,
+            sessionCount: 0,
+          },
+        ];
+        setCurrentUser((prev) => ({ ...prev, skillsTeaching: nextTeaching }));
+        setUsers((uList) =>
+          uList.map((u) => (u.id === host.id ? { ...u, skillsTeaching: nextTeaching } : u))
+        );
+        api.updateUser(host.id, { skillsTeaching: nextTeaching }).catch(() => {});
+      }
+    }
+
+    addToast(
+      'Session hosted & published!',
+      `Other students can now join your 30m "${input.skillName.trim()}" session.`,
+      'success'
+    );
+  };
+
+  // 0B. Join an Open Hosted Session
+  const joinHostedSession = async (sessionId: string) => {
+    const learner = currentUserRef.current;
+    const session = sessions.find((s) => s.id === sessionId);
+    if (!session || session.status !== 'open') return;
+
+    if (session.teacherId === learner.id) {
+      addToast('Cannot join own session', 'You are already hosting this session.', 'warning');
+      return;
+    }
+
+    if (learner.creditsAvailable < 1) {
+      addToast(
+        'Not enough credits',
+        'Host a session to earn 1 credit before joining another student’s session.',
+        'error'
+      );
+      return;
+    }
+
+    const updates: Partial<Session> = {
+      learnerId: learner.id,
+      learnerName: learner.name,
+      learnerAvatar: learner.avatar,
+      status: 'accepted',
+      creditHeld: true,
+    };
+
+    setSessions((prev) =>
+      prev.map((s) => (s.id === sessionId ? { ...s, ...updates } : s))
+    );
+
+    const nextAvailable = Math.max(0, learner.creditsAvailable - 1);
+    const nextHeld = learner.creditsHeld + 1;
+
+    setCurrentUser((u) => ({
+      ...u,
+      creditsAvailable: nextAvailable,
+      creditsHeld: nextHeld,
+    }));
+
+    const newTx: CreditTransaction = {
+      id: 'tx_' + Date.now(),
+      date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+      type: 'held',
+      sessionId: session.id,
+      sessionTitle: `${session.skillName} with ${session.teacherName}`,
+      amount: -1,
+      status: 'escrow',
+      description: `Joined hosted session: 1 Credit held in escrow for ${session.skillName}.`,
+    };
+    setTransactions((prev) => [newTx, ...prev]);
+
+    try {
+      await Promise.all([
+        api.updateSession(sessionId, updates),
+        api.updateUser(learner.id, { creditsAvailable: nextAvailable, creditsHeld: nextHeld }),
+        api.createTransaction(newTx),
+      ]);
+    } catch (err) {
+      console.error('MongoDB sync error joining session:', err);
+    }
+
+    addToast(
+      'Spot reserved!',
+      `You joined "${session.skillName}" with ${session.teacherName}. 1 credit is held in escrow.`,
+      'success'
+    );
   };
 
   // 1. Request a Session
@@ -810,11 +1086,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         disputes,
         toasts,
         isMongoConnected,
+        isDbLoading,
+        isAuthenticated: Boolean(currentUser.id),
+        isAuthChecking,
         isSocketConnected,
         onlineUserIds,
         typingUsers,
         addToast,
         removeToast,
+        registerStudent,
+        loginWithCredentials,
+        logoutUser,
+        refreshFromDatabase,
+        hostSession,
+        joinHostedSession,
         requestSession,
         acceptSession,
         declineSession,

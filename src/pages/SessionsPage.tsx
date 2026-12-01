@@ -2,17 +2,12 @@ import React, { useState } from 'react';
 import { AppShell } from '../components/layout/AppShell';
 import { useApp } from '../context/AppContext';
 import { SessionCard } from '../components/sessions/SessionCard';
+import { HostSessionDialog } from '../components/sessions/HostSessionDialog';
 import {
   Calendar,
-  Clock,
-  Sparkles,
   Search,
-  Filter,
-  CheckCircle2,
-  AlertCircle,
-  HelpCircle,
   ArrowRight,
-  ShieldCheck,
+  PlusCircle,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
@@ -20,9 +15,10 @@ export const SessionsPage: React.FC = () => {
   const { sessions, currentUser } = useApp();
 
   const [activeTab, setActiveTab] = useState<
-    'upcoming' | 'pending' | 'awaiting' | 'completed' | 'cancelled'
+    'upcoming' | 'hosted' | 'pending' | 'awaiting' | 'completed' | 'cancelled'
   >('upcoming');
   const [searchQuery, setSearchQuery] = useState('');
+  const [hostModalOpen, setHostModalOpen] = useState(false);
 
   // Filter sessions involving current user
   const userSessions = sessions.filter(
@@ -31,6 +27,9 @@ export const SessionsPage: React.FC = () => {
 
   // Group by tab criteria
   const upcomingList = userSessions.filter((s) => s.status === 'accepted');
+  const hostedOpenList = userSessions.filter(
+    (s) => s.status === 'open' && s.teacherId === currentUser.id
+  );
   const pendingList = userSessions.filter((s) => s.status === 'requested');
   const awaitingList = userSessions.filter((s) => s.status === 'awaiting_confirmation');
   const completedList = userSessions.filter((s) => s.status === 'settled');
@@ -42,6 +41,8 @@ export const SessionsPage: React.FC = () => {
     switch (activeTab) {
       case 'upcoming':
         return upcomingList;
+      case 'hosted':
+        return hostedOpenList;
       case 'pending':
         return pendingList;
       case 'awaiting':
@@ -112,6 +113,26 @@ export const SessionsPage: React.FC = () => {
               >
                 {upcomingList.length}
               </span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('hosted')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-2 ${
+                activeTab === 'hosted'
+                  ? 'bg-[#063F83] text-white shadow-sm'
+                  : 'text-[#64748B] hover:text-[#152238]'
+              }`}
+            >
+              <span>Hosting (Open)</span>
+              {hostedOpenList.length > 0 && (
+                <span
+                  className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                    activeTab === 'hosted' ? 'bg-white/20 text-white' : 'bg-[#EAF6F0] text-[#16845B]'
+                  }`}
+                >
+                  {hostedOpenList.length}
+                </span>
+              )}
             </button>
 
             <button
@@ -196,22 +217,41 @@ export const SessionsPage: React.FC = () => {
               No sessions in this section
             </h3>
             <p className="text-xs text-[#64748B] max-w-sm mx-auto mt-1 mb-6">
-              {activeTab === 'pending'
+              {activeTab === 'hosted'
+                ? 'Publish an open 30-minute session so other students can learn from you and earn you +1 credit.'
+                : activeTab === 'pending'
                 ? 'No incoming booking requests require your review right now.'
                 : activeTab === 'awaiting'
                 ? 'No sessions are currently waiting for mutual completion confirmation.'
                 : 'Browse our peer directory to request or schedule your next skill swap.'}
             </p>
-            <Link
-              to="/explore"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-[#063F83] hover:bg-[#082B50] shadow-sm transition-all"
-            >
-              <span>Explore Student Mentors</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            {activeTab === 'hosted' ? (
+              <button
+                type="button"
+                onClick={() => setHostModalOpen(true)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-[#16845B] hover:bg-[#126b4a] shadow-sm transition-all cursor-pointer"
+              >
+                <PlusCircle className="w-4 h-4" />
+                <span>Host Your First Session</span>
+              </button>
+            ) : (
+              <Link
+                to="/explore"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-[#063F83] hover:bg-[#082B50] shadow-sm transition-all"
+              >
+                <span>Explore Student Mentors</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            )}
           </div>
         )}
       </div>
+
+      <HostSessionDialog
+        isOpen={hostModalOpen}
+        onClose={() => setHostModalOpen(false)}
+        onSuccess={() => setActiveTab('hosted')}
+      />
     </AppShell>
   );
 };

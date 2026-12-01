@@ -1,7 +1,8 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
 import { ToastContainer } from './components/shared/ToastContainer';
+import { ProtectedRoute } from './components/auth/ProtectedRoute';
 
 // Pages
 import { HomePage } from './pages/HomePage';
@@ -17,7 +18,6 @@ import { MessagesPage } from './pages/MessagesPage';
 import { CreditsPage } from './pages/CreditsPage';
 import { MyProfilePage } from './pages/MyProfilePage';
 import { SettingsPage } from './pages/SettingsPage';
-import { AdminPage } from './pages/AdminPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 // Scroll Motion Architecture
@@ -41,24 +41,23 @@ export function App() {
             {/* Public Landing & Marketing */}
             <Route path="/" element={<HomePage />} />
 
-            {/* Authentication & Onboarding */}
+            {/* Public Authentication */}
             <Route path="/login" element={<LoginPage />} />
             <Route path="/signup" element={<SignupPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-            <Route path="/onboarding" element={<OnboardingPage />} />
 
-            {/* Authenticated Student Platform */}
-            <Route path="/dashboard" element={<DashboardPage />} />
-            <Route path="/explore" element={<ExploreSkillsPage />} />
-            <Route path="/peer/:id" element={<PeerProfilePage />} />
-            <Route path="/sessions" element={<SessionsPage />} />
-            <Route path="/messages" element={<MessagesPage />} />
-            <Route path="/credits" element={<CreditsPage />} />
-            <Route path="/profile" element={<MyProfilePage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-
-            {/* Demo Admin Dashboard */}
-            <Route path="/admin" element={<AdminPage />} />
+            {/* Protected Student Platform (Auth Middleware Required) */}
+            <Route element={<ProtectedRoute />}>
+              <Route path="/onboarding" element={<OnboardingPage />} />
+              <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/explore" element={<ExploreSkillsPage />} />
+              <Route path="/peer/:id" element={<PeerProfilePage />} />
+              <Route path="/sessions" element={<SessionsPage />} />
+              <Route path="/messages" element={<MessagesPage />} />
+              <Route path="/credits" element={<CreditsPage />} />
+              <Route path="/profile" element={<MyProfilePage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+            </Route>
 
             {/* 404 Fallback */}
             <Route path="*" element={<NotFoundPage />} />

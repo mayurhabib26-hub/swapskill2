@@ -1,6 +1,7 @@
 export type ProficiencyLevel = 'Beginner' | 'Intermediate' | 'Advanced' | 'Expert';
 
 export type SessionStatus =
+  | 'open'
   | 'requested'
   | 'accepted'
   | 'completed'

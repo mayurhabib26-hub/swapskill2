@@ -12,6 +12,7 @@ import {
   Sparkles,
   MessageSquare,
   ShieldCheck,
+  User as UserIcon,
 } from 'lucide-react';
 
 export const PeerCard: React.FC<{ peer: User }> = ({ peer }) => {
@@ -25,11 +26,17 @@ export const PeerCard: React.FC<{ peer: User }> = ({ peer }) => {
           <div className="flex items-start justify-between gap-3 mb-4 min-w-0">
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <Link to={`/peer/${peer.id}`} className="relative flex-shrink-0 w-14 h-14 block">
-                <img
-                  src={peer.avatar}
-                  alt={peer.name}
-                  className="w-14 h-14 rounded-2xl object-cover ring-2 ring-[#E2EAE6] group-hover:ring-[#063F83]/30 transition-all"
-                />
+                {peer.avatar ? (
+                  <img
+                    src={peer.avatar}
+                    alt={peer.name}
+                    className="w-14 h-14 rounded-2xl object-cover ring-2 ring-[#E2EAE6] group-hover:ring-[#063F83]/30 transition-all"
+                  />
+                ) : (
+                  <div className="w-14 h-14 rounded-2xl bg-[#EAF6F0] text-[#063F83] flex items-center justify-center ring-2 ring-[#E2EAE6]">
+                    <UserIcon className="w-6 h-6" />
+                  </div>
+                )}
                 {peer.verifiedStudent && (
                   <span
                     className="absolute -bottom-1 -right-1 bg-white rounded-full p-0.5 shadow-sm text-[#16845B]"
