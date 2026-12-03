@@ -149,6 +149,9 @@ const MessageSchema = new Schema({
   read: { type: Boolean, default: false },
 }, { timestamps: true });
 
+MessageSchema.index({ senderId: 1, receiverId: 1, createdAt: 1 });
+MessageSchema.index({ receiverId: 1, createdAt: 1 });
+
 // ── Dispute Report Schema ──
 const DisputeSchema = new Schema({
   id: { type: String, required: true, unique: true },

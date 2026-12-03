@@ -1,8 +1,9 @@
-import { User, Session, CreditTransaction, Conversation, Message, Review, DisputeReport } from '../types';
+import { User, Session, CreditTransaction, Conversation, Message, MessageReceipt, Review, DisputeReport } from '../types';
 import type { SessionAction } from './credits';
 import type { HostedSessionInput } from './hostedSessions';
 
-const API_BASE = '/api';
+export const BACKEND_ORIGIN = (import.meta.env.VITE_BACKEND_URL || '').trim().replace(/\/+$/, '');
+const API_BASE = `${BACKEND_ORIGIN}/api`;
 export const AUTH_TOKEN_KEY = 'swapskill_auth_token';
 
 export const getAuthToken = (): string | null => {
@@ -208,7 +209,17 @@ export const api = {
       headers: authHeaders(true),
       body: JSON.stringify(msg),
     });
-    if (!res.ok) throw new Error('Failed to send message');
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Failed to send message');
+    return res.json();
+  },
+
+  markMessagesRead: async (conversationId: string, messageIds: string[]): Promise<MessageReceipt> => {
+    const res = await fetch(`${API_BASE}/messages/${encodeURIComponent(conversationId)}/read`, {
+      method: 'POST',
+      headers: authHeaders(true),
+      body: JSON.stringify({ messageIds }),
+    });
+    if (!res.ok) throw new Error('Failed to save read receipt');
     return res.json();
   },
 

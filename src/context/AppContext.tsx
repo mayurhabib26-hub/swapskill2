@@ -1,14 +1,15 @@
-import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   User,
   Session,
   CreditTransaction,
   Conversation,
   Message,
+  MessageReceipt,
   Review,
   DisputeReport,
 } from '../types';
-import { api, getAuthToken, setAuthToken } from '../lib/api';
+import { api, AUTH_TOKEN_KEY, getAuthToken, setAuthToken } from '../lib/api';
 import { socket } from '../lib/socket';
 import type { SessionAction } from '../lib/credits';
 import { hostedOfferingId, sessionDateTime, type HostedSessionInput } from '../lib/hostedSessions';
@@ -48,6 +49,34 @@ export interface TypingState {
 }
 
 type HostSessionInput = HostedSessionInput & { addToProfileSkills?: boolean };
+type LiveProfile = Omit<User, 'email' | 'creditsAvailable' | 'creditsHeld'>;
+
+function compareMessages(a: Message, b: Message) {
+  const time = (message: Message) => Date.parse(message.createdAt || message.timestamp) || 0;
+  return time(a) - time(b) || (a.orderKey || a.id).localeCompare(b.orderKey || b.id);
+}
+
+function mergeMessageHistory(previous: Message[], incoming: Message[]) {
+  const byId = new Map(previous.map((message) => [message.id, message]));
+  for (const message of incoming) {
+    const old = byId.get(message.id);
+    byId.set(message.id, old ? { ...old, ...message, read: old.read || message.read } : message);
+  }
+  return [...byId.values()].sort(compareMessages);
+}
+
+function applySnapshot<T extends { id: string }>(
+  snapshot: T[], previous: T[], updates: Map<string, number>, since: number,
+) {
+  const merged = new Map(snapshot.map((item) => [item.id, item]));
+  for (const item of previous) {
+    if ((updates.get(item.id) ?? 0) > since) merged.set(item.id, item);
+  }
+  return [...merged.values()];
+}
+
+const isOlder = (incoming: { updatedAt?: string }, current: { updatedAt?: string }) =>
+  Boolean(incoming.updatedAt && current.updatedAt && incoming.updatedAt < current.updatedAt);
 
 type SessionBooking = Pick<Session, 'teacherId' | 'skillName' | 'skillCategory' | 'scheduledDate' | 'scheduledTime' |
   'startsAt' | 'durationMinutes' | 'meetingMode' | 'learningGoal' | 'notes'>;
@@ -89,7 +118,7 @@ interface AppContextType {
   joinConversation: (conversationId: string) => void;
   leaveConversation: (conversationId: string) => void;
   emitTyping: (conversationId: string, isTyping: boolean) => void;
-  markConversationRead: (conversationId: string) => void;
+  markConversationRead: (conversationId: string, history: Message[]) => void;
   updateCurrentUserProfile: (updated: Partial<User>) => Promise<void>;
   switchUserRole: (role: 'student' | 'admin') => void;
   resolveDispute: (disputeId: string, action: 'resolve' | 'refund' | 'dismiss') => void;
@@ -102,7 +131,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [users, setUsers] = useState<User[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [transactions, setTransactions] = useState<CreditTransaction[]>([]);
-  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [threads, setConversations] = useState<Conversation[]>([]);
   const [messages, setMessages] = useState<Record<string, Message[]>>({});
   const [reviews, setReviews] = useState<Review[]>([]);
   const [disputes, setDisputes] = useState<DisputeReport[]>([]);
@@ -120,12 +149,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const activeConvRef = useRef<string | null>(null);
   const receivedMessageIds = useRef(new Set<string>());
+  const pendingReadIds = useRef(new Set<string>());
   const walletLoadVersion = useRef(0);
+  const snapshotVersion = useRef(0);
+  const changes = useRef({ sequence: 0, users: new Map<string, number>(), sessions: new Map<string, number>() });
+
+  const conversations = useMemo(() => threads.map((thread) => {
+    const history = messages[thread.id];
+    const latest = history?.at(-1);
+    if (!latest) return thread;
+    return {
+      ...thread,
+      lastMessage: latest.text,
+      lastMessageTimestamp: latest.timestamp,
+      unreadCount: history.filter((message) => message.receiverId === currentUser.id && !message.read).length,
+    };
+  }).sort((a, b) => {
+    const aLast = messages[a.id]?.at(-1);
+    const bLast = messages[b.id]?.at(-1);
+    return aLast && bLast ? compareMessages(bLast, aLast) : Number(Boolean(bLast)) - Number(Boolean(aLast));
+  }), [threads, messages, currentUser.id]);
 
   const upsertSession = useCallback((session: Session) => {
+    changes.current.sessions.set(session.id, ++changes.current.sequence);
     setSessions((prev) => prev.some((item) => item.id === session.id)
-      ? prev.map((item) => item.id === session.id ? session : item)
+      ? prev.map((item) => item.id === session.id && !isOlder(session, item) ? session : item)
       : [session, ...prev]);
+  }, []);
+
+  const upsertProfile = useCallback((profile: LiveProfile) => {
+    changes.current.users.set(profile.id, ++changes.current.sequence);
+    setUsers((previous) => {
+      const existing = previous.find((item) => item.id === profile.id);
+      return existing
+        ? previous.map((item) => item.id === profile.id && !isOlder(profile, item) ? { ...item, ...profile } : item)
+        : [...previous, { email: '', creditsAvailable: 0, creditsHeld: 0, ...profile }];
+    });
+    setCurrentUser((previous) => previous.id === profile.id && !isOlder(profile, previous) ? { ...previous, ...profile } : previous);
   }, []);
 
   const refreshWallet = useCallback(async () => {
@@ -143,6 +203,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (entries) setTransactions(entries);
   }, []);
 
+  const clearAccountData = useCallback(() => {
+    activeConvRef.current = null;
+    receivedMessageIds.current.clear();
+    pendingReadIds.current.clear();
+    changes.current.users.clear();
+    changes.current.sessions.clear();
+    setCurrentUser(EMPTY_STUDENT_USER);
+    setUsers([]);
+    setSessions([]);
+    setTransactions([]);
+    setConversations([]);
+    setMessages({});
+    setReviews([]);
+    setDisputes([]);
+    setToasts([]);
+    setOnlineUserIds([]);
+    setTypingUsers({});
+  }, []);
+
   const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
@@ -156,12 +235,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [removeToast]);
 
   const loadFromMongoDB = useCallback(async (): Promise<boolean> => {
+    const token = getAuthToken();
+    const version = ++snapshotVersion.current;
+    const isCurrent = () => getAuthToken() === token && snapshotVersion.current === version;
+    const since = changes.current.sequence;
+    const walletVersion = walletLoadVersion.current;
     try {
       const health = await api.checkHealth();
+      if (!isCurrent()) return true;
       const dbOk = health.status === 'ok';
       setIsMongoConnected(dbOk);
 
-      const token = getAuthToken();
       if (!token) {
         setCurrentUser(EMPTY_STUDENT_USER);
         setIsDbLoading(false);
@@ -177,20 +261,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Verify existing auth token against database
       try {
         const me = await api.getMe();
-        if (getAuthToken() !== token) return true;
-        setCurrentUser(me.user);
+        if (!isCurrent()) return true;
+        setCurrentUser((previous) => {
+          if (previous.id !== me.user.id) return me.user;
+          const profile = (changes.current.users.get(me.user.id) ?? 0) > since ? previous : me.user;
+          const wallet = walletLoadVersion.current !== walletVersion ? previous : me.user;
+          return { ...profile, creditsAvailable: wallet.creditsAvailable, creditsHeld: wallet.creditsHeld };
+        });
       } catch (authErr: any) {
-        if (getAuthToken() !== token) return true;
+        if (!isCurrent()) return true;
         if (authErr?.status === 401 || authErr?.status === 404) {
           setAuthToken(null);
-          setCurrentUser(EMPTY_STUDENT_USER);
-          setUsers([]);
-          setSessions([]);
-          setTransactions([]);
-          setConversations([]);
-          setMessages({});
-          setReviews([]);
-          setDisputes([]);
+          clearAccountData();
           setIsDbLoading(false);
           setIsAuthChecking(false);
           return true;
@@ -208,16 +290,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         api.getDisputes().catch(() => null),
       ]);
 
-      if (getAuthToken() !== token) return true;
-      if (uList) setUsers(uList);
-      if (sList) setSessions(sList);
-      if (tList) setTransactions(tList);
-      if (cList) setConversations((prev) => [...cList, ...prev.filter((c) => !cList.some((loaded) => loaded.id === c.id))]);
+      if (!isCurrent()) return true;
+      if (uList) setUsers((prev) => applySnapshot(uList, prev, changes.current.users, since));
+      if (sList) setSessions((prev) => applySnapshot(sList, prev, changes.current.sessions, since));
+      if (tList && walletVersion === walletLoadVersion.current) setTransactions(tList);
+      if (cList) setConversations((prev) => {
+        const loaded = new Set(cList.map((thread) => thread.id));
+        return [...cList, ...prev.filter((thread) => !loaded.has(thread.id))];
+      });
       if (mMap) setMessages((prev) => {
         const merged = { ...prev, ...mMap };
         for (const [id, history] of Object.entries(mMap)) {
-          const storedIds = new Set(history.map((message) => message.id));
-          merged[id] = history.concat((prev[id] || []).filter((message) => !storedIds.has(message.id)));
+          merged[id] = mergeMessageHistory(prev[id] || [], history);
         }
         return merged;
       });
@@ -227,13 +311,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsAuthChecking(false);
       return true;
     } catch (err) {
+      if (!isCurrent()) return true;
       console.info('[MongoDB] Backend API not reached yet:', err);
       setIsMongoConnected(false);
       setIsDbLoading(false);
       setIsAuthChecking(false);
       return false;
     }
-  }, []);
+  }, [clearAccountData]);
 
   // Remove stale legacy mock-data localStorage caches & fetch live state from MongoDB
   useEffect(() => {
@@ -265,7 +350,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             clearInterval(retryTimer);
             retryTimer = null;
           }
-        }, 3000);
+        }, 15_000);
       }
     };
 
@@ -284,10 +369,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const id = message.conversationId;
     const isIncoming = message.receiverId === userId;
-    const isViewing = activeConvRef.current === id;
+    const isViewing = activeConvRef.current === id && document.visibilityState === 'visible';
     setMessages((prev) => {
       const list = prev[id] || [];
-      return list.some((msg) => msg.id === message.id) ? prev : { ...prev, [id]: [...list, message] };
+      return { ...prev, [id]: mergeMessageHistory(list, [message]) };
     });
     setConversations((prev) => {
       const existing = prev.find((conv) => conv.id === id);
@@ -302,38 +387,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         lastMessageTimestamp: '',
         unreadCount: 0,
       };
-      const unreadCount = isViewing ? 0 : conversation.unreadCount + Number(isIncoming && !message.read);
-      return [{ ...conversation, unreadCount, lastMessage: message.text, lastMessageTimestamp: message.timestamp },
-        ...prev.filter((conv) => conv.id !== id)];
+      return existing ? prev : [conversation, ...prev];
     });
 
-    if (isIncoming && !message.read) {
-      if (isViewing && socket.connected) socket.emit('message:read', id);
-      if (!isViewing && getNotificationPreferences(userId).messages) {
-        addToast('New message', message.text.slice(0, 80), 'info');
-      }
+    if (isIncoming && !message.read && !isViewing && getNotificationPreferences(userId).messages) {
+      addToast('New message', message.text.slice(0, 80), 'info');
     }
   }, [addToast]);
+
+  const applyReadReceipt = useCallback(({ conversationId, readerId, messageIds }: MessageReceipt) => {
+    const ids = new Set(messageIds);
+    setMessages((prev) => {
+      const list = prev[conversationId];
+      if (!list?.some((message) => !message.read && message.receiverId === readerId && ids.has(message.id))) return prev;
+      return { ...prev, [conversationId]: list.map((message) => message.receiverId === readerId && ids.has(message.id)
+        ? { ...message, read: true } : message) };
+    });
+  }, []);
 
   // Wire Socket.IO real-time event listeners
   useEffect(() => {
     const onConnect = () => {
       setIsSocketConnected(true);
-      socket.emit('user:online', getAuthToken());
-      if (currentUserRef.current.id) {
-        void refreshWallet();
-        const token = getAuthToken();
-        void api.getSessions().then((list) => {
-          if (getAuthToken() === token) setSessions(list);
-        }).catch(() => {});
-      }
       if (activeConvRef.current) {
-        socket.emit('message:read', activeConvRef.current);
+        socket.emit('conversation:join', activeConvRef.current);
       }
+      void loadFromMongoDB();
     };
 
     const onDisconnect = () => {
       setIsSocketConnected(false);
+      setOnlineUserIds([]);
+      setTypingUsers({});
     };
 
     const onOnlineUsers = (ids: string[]) => {
@@ -356,20 +441,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }));
     };
 
-    const onReadAck = ({ conversationId, readerId }: { conversationId: string; readerId: string }) => {
-      if (readerId === currentUserRef.current.id) {
-        setConversations((prev) => prev.map((conv) => conv.id === conversationId ? { ...conv, unreadCount: 0 } : conv));
-      }
-      setMessages((prev) => {
-        const list = prev[conversationId];
-        if (!list) return prev;
-        return {
-          ...prev,
-          [conversationId]: list.map((m) => m.receiverId === readerId ? { ...m, read: true } : m),
-        };
-      });
-    };
-
     const onConversationCreated = (conv: Conversation) => {
       setConversations((prev) => {
         if (prev.some((c) => c.id === conv.id)) return prev;
@@ -378,10 +449,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     const onSessionCreated = (newSession: Session) => {
-      setSessions((prev) => {
-        if (prev.some((s) => s.id === newSession.id)) return prev;
-        return [newSession, ...prev];
-      });
+      upsertSession(newSession);
       const userId = currentUserRef.current.id;
       if (newSession.status === 'requested' && newSession.teacherId === userId && getNotificationPreferences(userId).sessionRequests) {
         addToast(
@@ -413,39 +481,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
 
-    const onUserCreated = (newUser: User) => {
-      setUsers((prev) => {
-        if (prev.some((u) => u.id === newUser.id)) return prev;
-        return [newUser, ...prev];
-      });
-    };
-
-    const onUserUpdated = (updated: User) => {
-      setUsers((prev) =>
-        prev.map((u) => (u.id === updated.id ? { ...u, ...updated } : u))
-      );
-      if (updated.id === currentUserRef.current.id) {
-        setCurrentUser((prev) => ({ ...prev, ...updated }));
-      }
-    };
-
     const onDbReady = () => {
       loadFromMongoDB();
     };
 
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
+    socket.on('connect_error', onDisconnect);
     socket.on('users:online', onOnlineUsers);
     socket.on('message:receive', recordMessage);
     socket.on('typing:update', onTypingUpdate);
-    socket.on('message:read_ack', onReadAck);
+    socket.on('message:read_ack', applyReadReceipt);
     socket.on('conversation:created', onConversationCreated);
     socket.on('session:created', onSessionCreated);
     socket.on('session:updated', onSessionUpdated);
     socket.on('session:confirmed', onSessionConfirmed);
     socket.on('wallet:updated', onWalletUpdated);
-    socket.on('user:created', onUserCreated);
-    socket.on('user:updated', onUserUpdated);
+    socket.on('user:created', upsertProfile);
+    socket.on('user:updated', upsertProfile);
     socket.on('db:ready', onDbReady);
 
     if (socket.connected) {
@@ -455,31 +508,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
+      socket.off('connect_error', onDisconnect);
       socket.off('users:online', onOnlineUsers);
       socket.off('message:receive', recordMessage);
       socket.off('typing:update', onTypingUpdate);
-      socket.off('message:read_ack', onReadAck);
+      socket.off('message:read_ack', applyReadReceipt);
       socket.off('conversation:created', onConversationCreated);
       socket.off('session:created', onSessionCreated);
       socket.off('session:updated', onSessionUpdated);
       socket.off('session:confirmed', onSessionConfirmed);
       socket.off('wallet:updated', onWalletUpdated);
-      socket.off('user:created', onUserCreated);
-      socket.off('user:updated', onUserUpdated);
+      socket.off('user:created', upsertProfile);
+      socket.off('user:updated', upsertProfile);
       socket.off('db:ready', onDbReady);
     };
-  }, [addToast, loadFromMongoDB, recordMessage, refreshWallet, upsertSession]);
+  }, [addToast, applyReadReceipt, loadFromMongoDB, recordMessage, refreshWallet, upsertProfile, upsertSession]);
 
   // Keep the live connection scoped to a signed-in account.
   useEffect(() => {
-    if (!currentUser.id) {
-      socket.disconnect();
-    } else if (socket.connected) {
-      socket.emit('user:online', getAuthToken());
-    } else {
-      socket.connect();
-    }
+    if (!currentUser.id || !getAuthToken()) return;
+    socket.connect();
+    return () => { socket.disconnect(); };
   }, [currentUser.id]);
+
+  useEffect(() => {
+    const onAccountChange = (event: StorageEvent) => {
+      if (event.key !== AUTH_TOKEN_KEY) return;
+      socket.disconnect();
+      clearAccountData();
+      setIsAuthChecking(Boolean(event.newValue));
+      void loadFromMongoDB();
+    };
+    window.addEventListener('storage', onAccountChange);
+    return () => window.removeEventListener('storage', onAccountChange);
+  }, [clearAccountData, loadFromMongoDB]);
+
+  useEffect(() => {
+    if (!currentUser.id || isSocketConnected) return;
+
+    let refreshing = false;
+    const recover = async () => {
+      if (refreshing || !getAuthToken() || !navigator.onLine || document.visibilityState !== 'visible' || socket.connected) return;
+      if (!socket.active) socket.connect();
+      refreshing = true;
+      try {
+        await loadFromMongoDB();
+      } finally {
+        refreshing = false;
+      }
+    };
+    const timer = window.setInterval(recover, 60_000);
+    window.addEventListener('online', recover);
+    document.addEventListener('visibilitychange', recover);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('online', recover);
+      document.removeEventListener('visibilitychange', recover);
+    };
+  }, [currentUser.id, isSocketConnected, loadFromMongoDB]);
 
   // Persist active user ID only (all records live in MongoDB)
   useEffect(() => {
@@ -515,17 +601,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logoutUser = () => {
     setAuthToken(null);
-    if (socket.connected) socket.emit('user:online', null);
-    receivedMessageIds.current.clear();
-    setTypingUsers({});
-    setCurrentUser(EMPTY_STUDENT_USER);
-    setUsers([]);
-    setSessions([]);
-    setTransactions([]);
-    setConversations([]);
-    setMessages({});
-    setReviews([]);
-    setDisputes([]);
+    socket.disconnect();
+    clearAccountData();
     try {
       localStorage.removeItem('swapskill_current_user_id');
     } catch {}
@@ -545,38 +622,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateCurrentUserProfile = async (updated: Partial<User>) => {
-    let currentId = currentUserRef.current.id;
-    let isNewUser = false;
-    if (!currentId) {
-      currentId = 'usr_' + Date.now();
-      isNewUser = true;
-    }
-
-    const nextUser: User = {
-      ...currentUserRef.current,
-      ...updated,
-      id: currentId,
-      creditsAvailable: isNewUser ? 2 : currentUserRef.current.creditsAvailable,
-      joinedDate:
-        currentUserRef.current.joinedDate ||
-        new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
-    };
-
-    // 1. Optimistic React state update
-    setCurrentUser(nextUser);
-    setUsers((uList) =>
-      uList.some((u) => u.id === currentId)
-        ? uList.map((u) => (u.id === currentId ? nextUser : u))
-        : [nextUser, ...uList]
-    );
+    const currentId = currentUserRef.current.id;
+    const token = getAuthToken();
+    if (!currentId || !token) throw new Error('Sign in to update your profile.');
     try {
-      localStorage.setItem('swapskill_current_user_id', currentId);
-    } catch {}
-
-    // 2. Persist to MongoDB Atlas
-    try {
-      await api.updateUser(currentId, isNewUser ? nextUser : updated);
-      addToast('Profile updated successfully!', 'Your changes have been saved to MongoDB.', 'success');
+      const { email, creditsAvailable, creditsHeld, ...saved } = await api.updateUser(currentId, updated);
+      if (getAuthToken() !== token) return;
+      upsertProfile(saved);
+      addToast('Profile updated successfully!', undefined, 'success');
     } catch (err: any) {
       console.error('MongoDB sync error:', err);
       addToast('Save Warning', 'Could not sync update to database: ' + (err.message || ''), 'error');
@@ -587,6 +640,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // 0A. Host an Open Session for Other Students
   const hostSession = async (input: HostSessionInput) => {
     const host = currentUserRef.current;
+    const token = getAuthToken();
     if (!host.id) {
       addToast(
         'Sign up or create profile first',
@@ -597,15 +651,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const { addToProfileSkills, ...terms } = input;
     const slots = await api.publishHostedSession(terms);
+    if (getAuthToken() !== token) return;
     slots.forEach(upsertSession);
 
     if (addToProfileSkills) {
-      const alreadyTeaches = host.skillsTeaching.some(
+      const teaching = currentUserRef.current.skillsTeaching;
+      const alreadyTeaches = teaching.some(
         (st) => st.skillName.toLowerCase() === input.skillName.trim().toLowerCase()
       );
       if (!alreadyTeaches) {
         const nextTeaching = [
-          ...host.skillsTeaching,
+          ...teaching,
           {
             id: 'ts_' + Date.now(),
             skillName: input.skillName.trim(),
@@ -615,11 +671,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             sessionCount: 0,
           },
         ];
-        setCurrentUser((prev) => ({ ...prev, skillsTeaching: nextTeaching }));
-        setUsers((uList) =>
-          uList.map((u) => (u.id === host.id ? { ...u, skillsTeaching: nextTeaching } : u))
-        );
-        api.updateUser(host.id, { skillsTeaching: nextTeaching }).catch(() => {});
+        try {
+          const { email, creditsAvailable, creditsHeld, ...saved } =
+            await api.updateUser(host.id, { skillsTeaching: nextTeaching });
+          if (getAuthToken() === token) upsertProfile(saved);
+        } catch {
+          addToast('Session published', 'The skill could not be added to your profile.', 'warning');
+        }
       }
     }
 
@@ -705,41 +763,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // 8. Real-Time Chat & Messaging via Socket.IO
   const joinConversation = useCallback((conversationId: string) => {
-    if (!conversationId) return;
+    const token = getAuthToken();
+    if (!conversationId || !token) return;
     activeConvRef.current = conversationId;
+    if (socket.connected) socket.emit('conversation:join', conversationId);
+    void api.getMessages(conversationId).then((history) => {
+      if (getAuthToken() !== token) return;
+      setMessages((previous) => ({
+        ...previous, [conversationId]: mergeMessageHistory(previous[conversationId] || [], history),
+      }));
+    }).catch(() => {});
   }, []);
 
   const leaveConversation = useCallback((conversationId: string) => {
     if (!conversationId) return;
     if (activeConvRef.current === conversationId) {
       activeConvRef.current = null;
+      if (socket.connected) socket.emit('conversation:leave', conversationId);
     }
   }, []);
 
   const emitTyping = useCallback((conversationId: string, isTyping: boolean) => {
     if (!conversationId || !socket.connected) return;
-    socket.emit(isTyping ? 'typing:start' : 'typing:stop', conversationId);
+    socket.volatile.emit(isTyping ? 'typing:start' : 'typing:stop', conversationId);
   }, []);
 
-  const markConversationRead = useCallback((conversationId: string) => {
-    if (!conversationId) return;
-    setConversations((prev) =>
-      prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))
-    );
-    if (socket.connected) socket.emit('message:read', conversationId);
-  }, []);
+  const markConversationRead = useCallback((conversationId: string, history: Message[]) => {
+    const token = getAuthToken();
+    const userId = currentUserRef.current.id;
+    if (!token || activeConvRef.current !== conversationId || document.visibilityState !== 'visible') return;
+    const pending = pendingReadIds.current;
+    const ids = history.filter((message) => message.receiverId === userId && !message.read && !pending.has(message.id))
+      .map((message) => message.id);
+    for (let offset = 0; offset < ids.length; offset += 250) {
+      const batch = ids.slice(offset, offset + 250);
+      batch.forEach((id) => pending.add(id));
+      void api.markMessagesRead(conversationId, batch).then((receipt) => {
+        if (getAuthToken() === token) applyReadReceipt(receipt);
+      }).catch(() => {}).finally(() => batch.forEach((id) => pending.delete(id)));
+    }
+  }, [applyReadReceipt]);
 
   const sendMessage = async (conversationId: string, text: string) => {
+    const token = getAuthToken();
+    if (!token) return false;
     emitTyping(conversationId, false);
     try {
       const payload = { conversationId, text, timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
-      if (socket.connected) {
-        const response = await socket.timeout(10000).emitWithAck('message:send', payload);
-        if (!response?.ok) throw new Error(response?.error || 'Please try again.');
-        recordMessage(response.message);
-      } else {
-        recordMessage(await api.sendMessage(payload));
-      }
+      const message = await api.sendMessage(payload);
+      if (getAuthToken() !== token) return false;
+      recordMessage(message);
       return true;
     } catch (error) {
       addToast('Could not send message', error instanceof Error ? error.message : 'Please try again.', 'error');

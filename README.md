@@ -11,7 +11,7 @@ Peer-to-peer student skill exchange platform built with a **React (Vite)** front
   - Read receipts with visual confirmation (single vs. double checkmark)
   - Real-time session status change notifications
 - **Cinematic Auth Experience**: Dual-panel login and signup pages with rotating fluid-art imagery and glassmorphic form cards.
-- **MongoDB Atlas Integration**: Mongoose models with automatic fallback cache so the platform remains fully functional in all network conditions.
+- **MongoDB Atlas Integration**: Mongoose stores messages, profiles, sessions, and credits. SwapSkill catches up when its live connection returns.
 - **3D Tilted Grid Hero**: 3D cylindrical carousel showcasing student skill disciplines.
 - **Dynamic Floating Navbar**: Morphing glassmorphism sticky navigation.
 - **Icy Blue & Deep Midnight Palette**: Clean, modern glassmorphic aesthetics.
@@ -37,6 +37,7 @@ npm run dev:all
 - **Frontend**: [http://localhost:5173](http://localhost:5173)
 - **Node.js + Socket.IO Backend**: [http://localhost:5000](http://localhost:5000)
 
+For a hosted frontend, route both `/api` and `/socket.io` to the Express server, including WebSocket upgrades and Socket.IO HTTP polling. If the frontend and backend use separate origins, set `VITE_BACKEND_URL` to the Express server's origin before building the frontend.
 
 ### 3. Other Available Scripts
 - `npm run dev` — Start Vite frontend dev server only (port 5173)

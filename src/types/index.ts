@@ -56,6 +56,7 @@ export interface User {
   portfolioLinks?: { title: string; url: string }[];
   joinedDate: string;
   verifiedStudent?: boolean;
+  updatedAt?: string;
 }
 
 export interface Session {
@@ -88,6 +89,7 @@ export interface Session {
   learnerConfirmed: boolean;
   noShowReported?: boolean;
   createdAt: string;
+  updatedAt?: string;
   notes?: string;
   learningGoal?: string;
 }
@@ -111,7 +113,15 @@ export interface Message {
   receiverId: string;
   text: string;
   timestamp: string;
+  createdAt?: string;
+  orderKey?: string;
   read: boolean;
+}
+
+export interface MessageReceipt {
+  conversationId: string;
+  readerId: string;
+  messageIds: string[];
 }
 
 export interface Conversation {

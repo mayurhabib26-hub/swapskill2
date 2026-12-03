@@ -47,13 +47,19 @@ function ChatThread({ conversation, history, draft, updateDraft }: {
 
   useEffect(() => {
     joinConversation(id);
-    markConversationRead(id);
     return () => {
       if (typingTimer.current) clearTimeout(typingTimer.current);
       emitTyping(id, false);
       leaveConversation(id);
     };
-  }, [id, joinConversation, markConversationRead, emitTyping, leaveConversation]);
+  }, [id, joinConversation, emitTyping, leaveConversation]);
+
+  useEffect(() => {
+    const markVisibleMessages = () => markConversationRead(id, history);
+    markVisibleMessages();
+    document.addEventListener('visibilitychange', markVisibleMessages);
+    return () => document.removeEventListener('visibilitychange', markVisibleMessages);
+  }, [id, history, isSocketConnected, markConversationRead]);
 
   useEffect(() => {
     if (followMessages.current && log.current) log.current.scrollTop = log.current.scrollHeight;
@@ -88,7 +94,7 @@ function ChatThread({ conversation, history, draft, updateDraft }: {
           <div className="min-w-0">
             <h2 id="chat-participant" className="truncate font-heading text-base font-extrabold text-[#152238]">{participantName}</h2>
             <p className={`truncate text-xs ${typing || online ? 'font-semibold text-[#137453]' : 'text-[#51647B]'}`}>
-              {typing ? 'Typing…' : online ? 'Online now' : 'Offline'}
+              {typing ? 'Typing…' : online ? 'Online now' : isSocketConnected ? 'Offline' : 'Presence unavailable'}
             </p>
           </div>
         </div>

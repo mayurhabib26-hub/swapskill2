@@ -47,9 +47,12 @@ export function ExploreSkillsPage() {
 
   const byOffering = new Map<string, { session: Session; slotCount: number }>();
   const mentorSlots = new Map<string, Session[]>();
+  const profiles = new Map(users.map((user) => [user.id, user]));
   const available = sessions.filter((session) => isAvailableSlot(session))
     .sort((a, b) => (a.startsAt || '').localeCompare(b.startsAt || ''));
-  for (const session of available) {
+  for (const slot of available) {
+    const teacher = profiles.get(slot.teacherId);
+    const session = teacher ? { ...slot, teacherName: teacher.name, teacherAvatar: teacher.avatar } : slot;
     if (!matchesSession(session)) continue;
     const id = hostedOfferingId(session);
     const listing = byOffering.get(id);

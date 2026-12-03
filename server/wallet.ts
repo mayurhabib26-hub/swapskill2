@@ -89,8 +89,8 @@ export async function createCreditSession(userId: string, input: Partial<Session
       teacherConfirmed: false,
       learnerConfirmed: false,
     };
-    await SessionModel.create([booking], { session: db });
-    const session = { ...booking, createdAt: new Date().toISOString() };
+    const [stored] = await SessionModel.create([booking], { session: db });
+    const session = stored.toObject() as unknown as Session;
     const notices = isOpen ? [] : await applyWalletChanges(session, [
       { userId, available: -session.creditCost, held: session.creditCost, type: 'held' },
     ], db);
@@ -155,9 +155,8 @@ export async function publishHostedSession(userId: string, input: Partial<Hosted
         learnerConfirmed: false,
       };
     });
-    await SessionModel.insertMany(slots, { session: db });
-    const createdAt = new Date().toISOString();
-    return slots.map((slot) => ({ ...slot, createdAt }));
+    const stored = await SessionModel.insertMany(slots, { session: db });
+    return stored.map((slot) => slot.toObject() as unknown as Session);
   });
 }
 
@@ -186,15 +185,15 @@ export async function requestHostedSlot(slotId: string, userId: string) {
       teacherConfirmed: false,
       learnerConfirmed: false,
     };
-    const reserved = await SessionModel.updateOne({ id: slot.id, status: 'open', slotReserved: { $ne: true } },
-      { $set: { slotReserved: true } }, { session: db });
-    if (!reserved.modifiedCount) throw new CreditError('This time slot is no longer available to request.');
-    await SessionModel.create([booking], { session: db });
-    const session = { ...booking, createdAt: new Date().toISOString() };
+    const reserved = await SessionModel.findOneAndUpdate({ id: slot.id, status: 'open', slotReserved: { $ne: true } },
+      { $set: { slotReserved: true } }, { session: db, returnDocument: 'after' }).lean<Session | null>();
+    if (!reserved) throw new CreditError('This time slot is no longer available to request.');
+    const [stored] = await SessionModel.create([booking], { session: db });
+    const session = stored.toObject() as unknown as Session;
     const notices = await applyWalletChanges(session, [
       { userId, available: -booking.creditCost, held: booking.creditCost, type: 'held' },
     ], db);
-    return { session, slot: { ...slot, slotReserved: true }, notices };
+    return { session, slot: reserved, notices };
   });
 }
 
@@ -217,8 +216,10 @@ async function updateCreditSession(id: string, userId: string, action: SessionAc
       status: 'open',
     }], { session: db });
   }
-  const session = { ...current, ...updates };
-  if (Object.keys(updates).length) await SessionModel.updateOne({ id }, { $set: updates }, { session: db });
+  const session = Object.keys(updates).length
+    ? await SessionModel.findOneAndUpdate({ id }, { $set: updates }, { session: db, returnDocument: 'after' }).lean<Session | null>()
+    : current;
+  if (!session) throw new CreditError('Session not found.', 404);
   let slot: Session | undefined;
   if (current.hostedSlotId && (updates.status === 'declined' || updates.status === 'cancelled')) {
     const slotUpdates: Partial<Session> = { slotReserved: false };
