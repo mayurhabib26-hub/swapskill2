@@ -1,154 +1,81 @@
-import React, { useState } from 'react';
+import { CalendarDays, ChevronRight, Compass, LayoutDashboard, MessageSquare, Plus, Settings2, UserRound, Wallet, X } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
-import { Logo } from './Logo';
 import { useApp } from '../../context/AppContext';
-import { HostSessionDialog } from '../sessions/HostSessionDialog';
-import {
-  LayoutDashboard,
-  Compass,
-  CalendarDays,
-  MessageSquare,
-  User,
-  Wallet,
-  Settings,
-  Coins,
-  PlusCircle,
-} from 'lucide-react';
+import { Logo } from './Logo';
 
 interface SidebarProps {
   onItemClick?: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ onItemClick }) => {
+const navRow = 'relative flex min-w-0 items-center gap-3 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#137453]';
+const rowColor = (active: boolean) => active
+  ? 'border-[#D5E6DE] bg-[#EAF3EF] text-[#0C5B41]'
+  : 'border-transparent text-[#28445D] hover:bg-[#F1F6F3] hover:text-[#152238]';
+
+export function Sidebar({ onItemClick }: SidebarProps) {
   const { currentUser, sessions, conversations } = useApp();
-  const [hostModalOpen, setHostModalOpen] = useState(false);
-
-  // Calculate unread / pending badges
-  const pendingRequestsCount = sessions.filter(
-    (s) => s.status === 'requested' && s.teacherId === currentUser.id
+  const pendingRequests = sessions.filter((session) =>
+    session.status === 'requested' && session.teacherId === currentUser.id,
   ).length;
-
-  const totalUnreadMessages = conversations.reduce((acc, c) => acc + (c.unreadCount || 0), 0);
-
-  const mainNavItems = [
-    { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
-    { label: 'Explore Skills', to: '/explore', icon: Compass },
-    {
-      label: 'My Sessions',
-      to: '/sessions',
-      icon: CalendarDays,
-      badge: pendingRequestsCount > 0 ? pendingRequestsCount : undefined,
-    },
-    {
-      label: 'Messages',
-      to: '/messages',
-      icon: MessageSquare,
-      badge: totalUnreadMessages > 0 ? totalUnreadMessages : undefined,
-    },
-    { label: 'Credits & Wallet', to: '/credits', icon: Wallet },
-    { label: 'My Profile', to: '/profile', icon: User },
-    { label: 'Settings', to: '/settings', icon: Settings },
+  const unreadMessages = conversations.reduce((total, conversation) => total + (conversation.unreadCount || 0), 0);
+  const links = [
+    { label: 'Dashboard', to: '/dashboard', Icon: LayoutDashboard },
+    { label: 'Explore Skills', to: '/explore', Icon: Compass },
+    { label: 'My Sessions', to: '/sessions', Icon: CalendarDays, count: pendingRequests, countLabel: pendingRequests === 1 ? ' request to review' : ' requests to review' },
+    { label: 'Messages', to: '/messages', Icon: MessageSquare, count: unreadMessages, countLabel: unreadMessages === 1 ? ' unread message' : ' unread messages' },
+    { label: 'Credits & Wallet', to: '/credits', Icon: Wallet },
   ];
 
   return (
-    <aside className="w-64 bg-white border-r border-[#E2EAE6] flex flex-col justify-between h-full select-none">
-      {/* Top Section: Logo & Quick Wallet Pill */}
-      <div>
-        <div className="h-16 px-6 py-4 border-b border-[#E2EAE6] flex items-center justify-between">
-          <Logo size="sm" to="/dashboard" />
-        </div>
+    <aside className="flex h-full w-full flex-col border-r border-[#DCE9E3] bg-white">
+      <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-[#E2EAE6] px-5">
+        <Logo size="sm" to="/dashboard" onClick={onItemClick} />
+        {onItemClick && <button type="button" onClick={onItemClick} aria-label="Close sidebar"
+          className="rounded-lg p-2 text-[#51647B] hover:bg-[#EEF4F1] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#137453]">
+          <X aria-hidden="true" className="h-5 w-5" />
+        </button>}
+      </div>
 
-        {/* Credit Balance Snapshot Widget */}
-        <div className="p-4 mx-3 my-3 rounded-2xl bg-[#EAF6F0] border border-[#C5E9DC]">
-          <div className="flex items-center justify-between text-xs text-[#063F83]">
-            <span className="font-semibold uppercase tracking-wider text-[10px]">Your Wallet</span>
-            <span className="flex items-center gap-1 font-bold">
-              <Coins className="w-3.5 h-3.5 text-[#16845B]" />
-              {currentUser.creditsAvailable} Available
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-3.5 py-4">
+        <NavLink to="/host?create=1" onClick={onItemClick}
+          className="mb-5 inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#137453] px-3 py-2.5 text-sm font-bold text-white shadow-soft transition-colors hover:bg-[#0D5D42] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#137453]">
+          <Plus aria-hidden="true" className="h-4 w-4" /> Host a Session
+        </NavLink>
+
+        <nav aria-label="Main navigation" className="space-y-1">
+          {links.map(({ label, to, Icon, count, countLabel }) => (
+            <NavLink key={to} to={to} onClick={onItemClick}
+              className={({ isActive }) => `${navRow} ${rowColor(isActive)}`}>
+              <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{label}</span>
+              {!!count && <span className="shrink-0 rounded-full bg-[#DCEEE4] px-1.5 py-0.5 text-xs font-bold leading-none tabular-nums text-[#0C5B41]">
+                {count}<span className="sr-only">{countLabel}</span>
+              </span>}
+            </NavLink>
+          ))}
+        </nav>
+
+        <nav aria-label="Account navigation" className="mt-auto space-y-1 pt-5">
+          <div className="mb-2 border-t border-[#E2EAE6]" />
+          <NavLink to="/settings" onClick={onItemClick}
+            className={({ isActive }) => `${navRow} ${rowColor(isActive)}`}>
+            <Settings2 aria-hidden="true" className="h-4 w-4 shrink-0" /> Settings
+          </NavLink>
+          <NavLink to="/profile" onClick={onItemClick}
+            className={({ isActive }) => `${navRow} ${rowColor(isActive)}`}>
+            {currentUser.avatar
+              ? <img src={currentUser.avatar} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" />
+              : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#EAF3EF] text-[#137453]">
+                <UserRound aria-hidden="true" className="h-4 w-4" />
+              </span>}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate leading-tight">My Profile</span>
+              <span className="mt-0.5 block truncate text-xs font-medium text-[#51647B]">{currentUser.name}</span>
             </span>
-          </div>
-          {currentUser.creditsHeld > 0 && (
-            <div className="mt-1 text-[11px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded-lg flex items-center justify-between">
-              <span>Held in escrow:</span>
-              <span className="font-bold">{currentUser.creditsHeld} credit</span>
-            </div>
-          )}
-        </div>
-
-        {/* Primary Action: Host a Skill Session */}
-        <div className="px-3 mb-3">
-          <button
-            type="button"
-            onClick={() => setHostModalOpen(true)}
-            className="w-full flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-[#16845B] hover:bg-[#126b4a] shadow-sm transition-all cursor-pointer"
-          >
-            <PlusCircle className="w-4 h-4" />
-            <span>Host a Session</span>
-          </button>
-        </div>
-
-        {/* Navigation Links */}
-        <nav className="px-3 space-y-1">
-          {mainNavItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                onClick={onItemClick}
-                className={({ isActive }) =>
-                  `flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all ${
-                    isActive
-                      ? 'bg-[#063F83] text-white shadow-sm'
-                      : 'text-[#152238] hover:bg-[#F7FAF8] hover:text-[#063F83]'
-                  }`
-                }
-              >
-                <div className="flex items-center gap-3">
-                  <Icon className="w-4 h-4 flex-shrink-0" />
-                  <span>{item.label}</span>
-                </div>
-                {item.badge !== undefined && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#16845B] text-white">
-                    {item.badge}
-                  </span>
-                )}
-              </NavLink>
-            );
-          })}
+            <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-[#51647B]" />
+          </NavLink>
         </nav>
       </div>
-
-      {/* Bottom Section: User Card */}
-      <div className="p-3 border-t border-[#E2EAE6]">
-        {/* User Profile Mini Card */}
-        <div className="flex items-center p-2 rounded-xl bg-[#F7FAF8] border border-[#E2EAE6]">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {currentUser.avatar ? (
-              <img
-                src={currentUser.avatar}
-                alt={currentUser.name}
-                className="w-8 h-8 rounded-full object-cover ring-1 ring-[#063F83] flex-shrink-0"
-              />
-            ) : (
-              <div className="w-8 h-8 rounded-full bg-[#EAF6F0] text-[#063F83] flex items-center justify-center ring-1 ring-[#063F83] flex-shrink-0">
-                <User className="w-4 h-4" />
-              </div>
-            )}
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-[#152238] truncate">{currentUser.name}</div>
-              <div className="text-[10px] text-[#64748B] truncate">
-                {currentUser.major || 'Complete your profile'}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-      <HostSessionDialog
-        isOpen={hostModalOpen}
-        onClose={() => setHostModalOpen(false)}
-        onSuccess={onItemClick}
-      />
     </aside>
   );
-};
+}

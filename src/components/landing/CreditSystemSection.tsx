@@ -46,16 +46,16 @@ const STAGES = [
   },
   {
     stage: 3,
-    title: '1 Credit Held',
+    title: 'Credits Held',
     description:
-      'When the teacher accepts the session, exactly 1 credit is held in escrow. Neither student has it until the lesson concludes.',
+      'When a learner books, 2, 4, or 6 credits are held for the selected duration.',
     icon: Lock,
     iconBg: 'bg-gradient-to-br from-[#0B132B] to-[#1E293B]',
     iconColor: 'text-[#BFDBFE]',
     iconBorder: 'border-transparent',
     stageColor: 'text-[#0B132B]',
     footerLabel: 'Held in Escrow:',
-    footerValue: '1 Credit',
+    footerValue: '2–6 credits',
     footerValueColor: 'text-amber-600',
     highlight: true,
     numberBg: 'bg-[#0B132B] text-white border-[#0B132B]',
@@ -64,7 +64,7 @@ const STAGES = [
     stage: 4,
     title: 'Credit Released',
     description:
-      "Both users confirm the 30-minute lesson was completed. The held credit releases immediately to the teacher's wallet!",
+      "When both students confirm completion, the held credits go to the teacher’s wallet.",
     icon: CheckCircle2,
     iconBg: 'bg-gradient-to-br from-[#EFF6FF] to-[#DBEAFE]',
     iconColor: 'text-[#2563EB]',
@@ -130,7 +130,7 @@ export const CreditSystemSection: React.FC = () => {
             </span>
           </h2>
           <p className="mt-4 text-base sm:text-lg text-[#59627E] max-w-xl mx-auto leading-relaxed">
-            SwapSkill uses a zero-cash, escrow-protected credit model designed specifically for students to trade 30-minute knowledge sessions safely.
+            SwapSkill uses a zero-cash, escrow-protected credit model designed specifically for students to trade 30-, 60-, and 90-minute lessons safely.
           </p>
         </motion.div>
 
@@ -286,7 +286,7 @@ export const CreditSystemSection: React.FC = () => {
             <div className="flex-shrink-0">
               <div className="px-5 py-3 rounded-xl bg-gradient-to-r from-[#EFF6FF] to-[#DBEAFE] text-[#020C21] font-semibold text-sm border border-[#BFDBFE] flex items-center gap-2.5 shadow-sm hover:shadow-md transition-shadow">
                 <Coins className="w-4.5 h-4.5 text-[#2563EB]" />
-                <span>30 Mins Taught = 1 Credit Earned</span>
+                <span>30 Minutes Taught = 2 Credits Earned</span>
               </div>
             </div>
           </div>

@@ -1,5 +1,4 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import confetti from 'canvas-confetti';
 import {
   User,
   Session,
@@ -8,10 +7,12 @@ import {
   Message,
   Review,
   DisputeReport,
-  ProficiencyLevel,
 } from '../types';
 import { api, getAuthToken, setAuthToken } from '../lib/api';
 import { socket } from '../lib/socket';
+import type { SessionAction } from '../lib/credits';
+import { hostedOfferingId, sessionDateTime, type HostedSessionInput } from '../lib/hostedSessions';
+import { getNotificationPreferences } from '../lib/notificationPreferences';
 
 const EMPTY_STUDENT_USER: User = {
   id: '',
@@ -44,21 +45,12 @@ export interface ToastMessage {
 
 export interface TypingState {
   userId: string;
-  userName: string;
 }
 
-export interface HostSessionInput {
-  skillName: string;
-  skillCategory: string;
-  scheduledDate: string;
-  scheduledTime: string;
-  meetingMode: 'Online' | 'On-Campus';
-  meetingLocationOrLink?: string;
-  learningGoal?: string;
-  notes?: string;
-  proficiency?: ProficiencyLevel;
-  addToProfileSkills?: boolean;
-}
+type HostSessionInput = HostedSessionInput & { addToProfileSkills?: boolean };
+
+type SessionBooking = Pick<Session, 'teacherId' | 'skillName' | 'skillCategory' | 'scheduledDate' | 'scheduledTime' |
+  'startsAt' | 'durationMinutes' | 'meetingMode' | 'learningGoal' | 'notes'>;
 
 interface AppContextType {
   currentUser: User;
@@ -83,17 +75,17 @@ interface AppContextType {
   loginWithCredentials: (email: string, password: string) => Promise<User>;
   logoutUser: () => void;
   refreshFromDatabase: () => Promise<void>;
-  hostSession: (input: HostSessionInput) => Promise<void>;
-  joinHostedSession: (sessionId: string) => Promise<void>;
-  requestSession: (booking: Omit<Session, 'id' | 'createdAt' | 'status' | 'creditCost' | 'creditHeld' | 'teacherConfirmed' | 'learnerConfirmed'>) => void;
+  hostSession: (input: HostSessionInput) => Promise<string | undefined>;
+  requestHostedSlot: (sessionId: string) => Promise<boolean>;
+  requestSession: (booking: SessionBooking) => Promise<boolean>;
   acceptSession: (sessionId: string) => void;
   declineSession: (sessionId: string) => void;
   cancelSession: (sessionId: string) => void;
   markSessionCompleted: (sessionId: string) => void;
-  confirmSessionCompletion: (sessionId: string) => void;
+  reportNoShow: (sessionId: string) => void;
   addReview: (sessionId: string, recipientId: string, rating: number, comment: string, skillName: string) => void;
-  sendMessage: (conversationId: string, text: string) => void;
-  startOrGetConversation: (peerId: string) => string;
+  sendMessage: (conversationId: string, text: string) => Promise<boolean>;
+  startOrGetConversation: (peerId: string) => Promise<string | undefined>;
   joinConversation: (conversationId: string) => void;
   leaveConversation: (conversationId: string) => void;
   emitTyping: (conversationId: string, isTyping: boolean) => void;
@@ -127,6 +119,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   currentUserRef.current = currentUser;
 
   const activeConvRef = useRef<string | null>(null);
+  const receivedMessageIds = useRef(new Set<string>());
+  const walletLoadVersion = useRef(0);
+
+  const upsertSession = useCallback((session: Session) => {
+    setSessions((prev) => prev.some((item) => item.id === session.id)
+      ? prev.map((item) => item.id === session.id ? session : item)
+      : [session, ...prev]);
+  }, []);
+
+  const refreshWallet = useCallback(async () => {
+    const token = getAuthToken();
+    if (!token) return;
+    const version = ++walletLoadVersion.current;
+    const [me, entries] = await Promise.all([
+      api.getMe().catch(() => null),
+      api.getTransactions().catch(() => null),
+    ]);
+    if (getAuthToken() !== token || walletLoadVersion.current !== version) return;
+    if (me) setCurrentUser((prev) => prev.id === me.user.id
+      ? { ...prev, creditsAvailable: me.user.creditsAvailable, creditsHeld: me.user.creditsHeld }
+      : prev);
+    if (entries) setTransactions(entries);
+  }, []);
 
   const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -162,8 +177,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Verify existing auth token against database
       try {
         const me = await api.getMe();
+        if (getAuthToken() !== token) return true;
         setCurrentUser(me.user);
       } catch (authErr: any) {
+        if (getAuthToken() !== token) return true;
         if (authErr?.status === 401 || authErr?.status === 404) {
           setAuthToken(null);
           setCurrentUser(EMPTY_STUDENT_USER);
@@ -191,11 +208,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         api.getDisputes().catch(() => null),
       ]);
 
+      if (getAuthToken() !== token) return true;
       if (uList) setUsers(uList);
       if (sList) setSessions(sList);
       if (tList) setTransactions(tList);
-      if (cList) setConversations(cList);
-      if (mMap) setMessages(mMap);
+      if (cList) setConversations((prev) => [...cList, ...prev.filter((c) => !cList.some((loaded) => loaded.id === c.id))]);
+      if (mMap) setMessages((prev) => {
+        const merged = { ...prev, ...mMap };
+        for (const [id, history] of Object.entries(mMap)) {
+          const storedIds = new Set(history.map((message) => message.id));
+          merged[id] = history.concat((prev[id] || []).filter((message) => !storedIds.has(message.id)));
+        }
+        return merged;
+      });
       if (rList) setReviews(rList);
       if (dList) setDisputes(dList);
       setIsDbLoading(false);
@@ -251,13 +276,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [loadFromMongoDB]);
 
+  const recordMessage = useCallback((message: Message) => {
+    const userId = currentUserRef.current.id;
+    if (!userId || (message.senderId !== userId && message.receiverId !== userId)) return;
+    if (receivedMessageIds.current.has(message.id)) return;
+    receivedMessageIds.current.add(message.id);
+
+    const id = message.conversationId;
+    const isIncoming = message.receiverId === userId;
+    const isViewing = activeConvRef.current === id;
+    setMessages((prev) => {
+      const list = prev[id] || [];
+      return list.some((msg) => msg.id === message.id) ? prev : { ...prev, [id]: [...list, message] };
+    });
+    setConversations((prev) => {
+      const existing = prev.find((conv) => conv.id === id);
+      const conversation: Conversation = existing || {
+        id,
+        participantId: isIncoming ? message.senderId : message.receiverId,
+        participantName: 'Peer',
+        participantAvatar: '',
+        participantMajor: 'Student',
+        participantSkill: 'Skill Exchange',
+        lastMessage: '',
+        lastMessageTimestamp: '',
+        unreadCount: 0,
+      };
+      const unreadCount = isViewing ? 0 : conversation.unreadCount + Number(isIncoming && !message.read);
+      return [{ ...conversation, unreadCount, lastMessage: message.text, lastMessageTimestamp: message.timestamp },
+        ...prev.filter((conv) => conv.id !== id)];
+    });
+
+    if (isIncoming && !message.read) {
+      if (isViewing && socket.connected) socket.emit('message:read', id);
+      if (!isViewing && getNotificationPreferences(userId).messages) {
+        addToast('New message', message.text.slice(0, 80), 'info');
+      }
+    }
+  }, [addToast]);
+
   // Wire Socket.IO real-time event listeners
   useEffect(() => {
     const onConnect = () => {
       setIsSocketConnected(true);
-      socket.emit('user:online', currentUserRef.current.id);
+      socket.emit('user:online', getAuthToken());
+      if (currentUserRef.current.id) {
+        void refreshWallet();
+        const token = getAuthToken();
+        void api.getSessions().then((list) => {
+          if (getAuthToken() === token) setSessions(list);
+        }).catch(() => {});
+      }
       if (activeConvRef.current) {
-        socket.emit('conversation:join', activeConvRef.current);
+        socket.emit('message:read', activeConvRef.current);
       }
     };
 
@@ -269,62 +340,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setOnlineUserIds(ids);
     };
 
-    const onMessageReceive = (msg: Message) => {
-      setMessages((prev) => {
-        const list = prev[msg.conversationId] || [];
-        if (list.some((m) => m.id === msg.id)) return prev;
-        return {
-          ...prev,
-          [msg.conversationId]: [...list, msg],
-        };
-      });
-
-      const isFromOther = msg.senderId !== currentUserRef.current.id;
-      const isViewingThisConv = activeConvRef.current === msg.conversationId;
-
-      setConversations((prev) =>
-        prev.map((c) => {
-          if (c.id !== msg.conversationId) return c;
-          return {
-            ...c,
-            lastMessage: msg.text,
-            lastMessageTimestamp: msg.timestamp,
-            unreadCount: isFromOther && !isViewingThisConv ? c.unreadCount + 1 : 0,
-          };
-        })
-      );
-
-      if (isFromOther && !isViewingThisConv) {
-        addToast('New real-time message', msg.text.slice(0, 80), 'info');
-      }
-    };
-
     const onTypingUpdate = ({
       conversationId,
       userId,
-      userName,
       isTyping,
     }: {
       conversationId: string;
       userId: string;
-      userName?: string;
       isTyping: boolean;
     }) => {
       if (userId === currentUserRef.current.id) return;
       setTypingUsers((prev) => ({
         ...prev,
-        [conversationId]: isTyping ? { userId, userName: userName || 'Peer' } : null,
+        [conversationId]: isTyping ? { userId } : null,
       }));
     };
 
     const onReadAck = ({ conversationId, readerId }: { conversationId: string; readerId: string }) => {
-      if (readerId === currentUserRef.current.id) return;
+      if (readerId === currentUserRef.current.id) {
+        setConversations((prev) => prev.map((conv) => conv.id === conversationId ? { ...conv, unreadCount: 0 } : conv));
+      }
       setMessages((prev) => {
         const list = prev[conversationId];
         if (!list) return prev;
         return {
           ...prev,
-          [conversationId]: list.map((m) => ({ ...m, read: true })),
+          [conversationId]: list.map((m) => m.receiverId === readerId ? { ...m, read: true } : m),
         };
       });
     };
@@ -341,27 +382,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (prev.some((s) => s.id === newSession.id)) return prev;
         return [newSession, ...prev];
       });
-      if (newSession.status === 'open') {
-        if (newSession.teacherId !== currentUserRef.current.id) {
-          addToast(
-            'New student session hosted!',
-            `${newSession.teacherName} is hosting ${newSession.skillName}.`,
-            'info'
-          );
-        }
-      } else if (newSession.teacherId === currentUserRef.current.id) {
+      const userId = currentUserRef.current.id;
+      if (newSession.status === 'requested' && newSession.teacherId === userId && getNotificationPreferences(userId).sessionRequests) {
         addToast(
-          'New live session request!',
-          `${newSession.learnerName} requested ${newSession.skillName}.`,
+          'New session request',
+          `${newSession.learnerName} requested ${newSession.title || newSession.skillName}.`,
           'info'
         );
       }
     };
 
     const onSessionUpdated = (updated: Session) => {
-      setSessions((prev) =>
-        prev.map((s) => (s.id === updated.id ? { ...s, ...updated } : s))
-      );
+      upsertSession(updated);
+      if (updated.status === 'declined' && updated.learnerId === currentUserRef.current.id) {
+        addToast('Request declined', 'Your held credits were returned.', 'info');
+      }
+    };
+
+    const onSessionConfirmed = (session: Session) => {
+      addToast('Session confirmed', `${session.title || session.skillName} · ${sessionDateTime(session)}`, 'success');
+    };
+
+    const onWalletUpdated = (notice: { id: string; transaction: CreditTransaction }) => {
+      const userId = currentUserRef.current.id;
+      if (!userId || notice.id !== userId) return;
+      void refreshWallet();
+      const { transaction } = notice;
+      if ((transaction.type === 'earned' || transaction.type === 'refunded') && getNotificationPreferences(userId).credits) {
+        addToast(transaction.type === 'earned' ? 'Credits earned' : 'Credits returned', transaction.description, 'success');
+      }
     };
 
     const onUserCreated = (newUser: User) => {
@@ -387,12 +436,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('users:online', onOnlineUsers);
-    socket.on('message:receive', onMessageReceive);
+    socket.on('message:receive', recordMessage);
     socket.on('typing:update', onTypingUpdate);
     socket.on('message:read_ack', onReadAck);
     socket.on('conversation:created', onConversationCreated);
     socket.on('session:created', onSessionCreated);
     socket.on('session:updated', onSessionUpdated);
+    socket.on('session:confirmed', onSessionConfirmed);
+    socket.on('wallet:updated', onWalletUpdated);
     socket.on('user:created', onUserCreated);
     socket.on('user:updated', onUserUpdated);
     socket.on('db:ready', onDbReady);
@@ -405,22 +456,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('users:online', onOnlineUsers);
-      socket.off('message:receive', onMessageReceive);
+      socket.off('message:receive', recordMessage);
       socket.off('typing:update', onTypingUpdate);
       socket.off('message:read_ack', onReadAck);
       socket.off('conversation:created', onConversationCreated);
       socket.off('session:created', onSessionCreated);
       socket.off('session:updated', onSessionUpdated);
+      socket.off('session:confirmed', onSessionConfirmed);
+      socket.off('wallet:updated', onWalletUpdated);
       socket.off('user:created', onUserCreated);
       socket.off('user:updated', onUserUpdated);
       socket.off('db:ready', onDbReady);
     };
-  }, [addToast, loadFromMongoDB]);
+  }, [addToast, loadFromMongoDB, recordMessage, refreshWallet, upsertSession]);
 
-  // Re-register online presence whenever currentUser.id changes
+  // Keep the live connection scoped to a signed-in account.
   useEffect(() => {
-    if (socket.connected && currentUser.id) {
-      socket.emit('user:online', currentUser.id);
+    if (!currentUser.id) {
+      socket.disconnect();
+    } else if (socket.connected) {
+      socket.emit('user:online', getAuthToken());
+    } else {
+      socket.connect();
     }
   }, [currentUser.id]);
 
@@ -443,6 +500,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentUser(user);
     setIsAuthChecking(false);
     await loadFromMongoDB();
+    await refreshWallet();
     return user;
   };
 
@@ -457,6 +515,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logoutUser = () => {
     setAuthToken(null);
+    if (socket.connected) socket.emit('user:online', null);
+    receivedMessageIds.current.clear();
+    setTypingUsers({});
     setCurrentUser(EMPTY_STUDENT_USER);
     setUsers([]);
     setSessions([]);
@@ -534,46 +595,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       throw new Error('No active student profile in database.');
     }
-    const meetingLocationOrLink =
-      input.meetingLocationOrLink?.trim() ||
-      (input.meetingMode === 'Online'
-        ? 'https://meet.google.com/swp-' + Math.random().toString(36).substring(2, 8)
-        : 'Campus Library · Study Room');
+    const { addToProfileSkills, ...terms } = input;
+    const slots = await api.publishHostedSession(terms);
+    slots.forEach(upsertSession);
 
-    const newSession: Session = {
-      id: 'ses_' + Date.now(),
-      teacherId: host.id,
-      teacherName: host.name,
-      teacherAvatar: host.avatar,
-      learnerId: '',
-      learnerName: 'Open for Students',
-      learnerAvatar: '',
-      skillName: input.skillName.trim(),
-      skillCategory: input.skillCategory,
-      scheduledDate: input.scheduledDate,
-      scheduledTime: input.scheduledTime,
-      durationMinutes: 30,
-      meetingMode: input.meetingMode,
-      meetingLocationOrLink,
-      status: 'open',
-      creditCost: 1,
-      creditHeld: false,
-      teacherConfirmed: false,
-      learnerConfirmed: false,
-      createdAt: new Date().toISOString(),
-      learningGoal: input.learningGoal?.trim() || `30-minute peer mentoring session on ${input.skillName.trim()}.`,
-      notes: input.notes?.trim() || '',
-    };
-
-    setSessions((prev) => [newSession, ...prev]);
-
-    try {
-      await api.createSession(newSession);
-    } catch (err) {
-      console.error('MongoDB sync error creating hosted session:', err);
-    }
-
-    if (input.addToProfileSkills) {
+    if (addToProfileSkills) {
       const alreadyTeaches = host.skillsTeaching.some(
         (st) => st.skillName.toLowerCase() === input.skillName.trim().toLowerCase()
       );
@@ -584,10 +610,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             id: 'ts_' + Date.now(),
             skillName: input.skillName.trim(),
             category: input.skillCategory,
-            proficiency: input.proficiency || 'Intermediate',
-            description:
-              input.learningGoal?.trim() ||
-              `Peer mentoring session covering ${input.skillName.trim()}.`,
+            proficiency: input.skillLevel,
+            description: input.description,
             sessionCount: 0,
           },
         ];
@@ -601,335 +625,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     addToast(
       'Session hosted & published!',
-      `Other students can now join your 30m "${input.skillName.trim()}" session.`,
+      `Learners can now find "${input.title}" in Explore Skills.`,
       'success'
     );
+    return slots[0] && hostedOfferingId(slots[0]);
   };
 
-  // 0B. Join an Open Hosted Session
-  const joinHostedSession = async (sessionId: string) => {
-    const learner = currentUserRef.current;
-    const session = sessions.find((s) => s.id === sessionId);
-    if (!session || session.status !== 'open') return;
-
-    if (session.teacherId === learner.id) {
-      addToast('Cannot join own session', 'You are already hosting this session.', 'warning');
-      return;
-    }
-
-    if (learner.creditsAvailable < 1) {
-      addToast(
-        'Not enough credits',
-        'Host a session to earn 1 credit before joining another student’s session.',
-        'error'
-      );
-      return;
-    }
-
-    const updates: Partial<Session> = {
-      learnerId: learner.id,
-      learnerName: learner.name,
-      learnerAvatar: learner.avatar,
-      status: 'accepted',
-      creditHeld: true,
-    };
-
-    setSessions((prev) =>
-      prev.map((s) => (s.id === sessionId ? { ...s, ...updates } : s))
-    );
-
-    const nextAvailable = Math.max(0, learner.creditsAvailable - 1);
-    const nextHeld = learner.creditsHeld + 1;
-
-    setCurrentUser((u) => ({
-      ...u,
-      creditsAvailable: nextAvailable,
-      creditsHeld: nextHeld,
-    }));
-
-    const newTx: CreditTransaction = {
-      id: 'tx_' + Date.now(),
-      date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      type: 'held',
-      sessionId: session.id,
-      sessionTitle: `${session.skillName} with ${session.teacherName}`,
-      amount: -1,
-      status: 'escrow',
-      description: `Joined hosted session: 1 Credit held in escrow for ${session.skillName}.`,
-    };
-    setTransactions((prev) => [newTx, ...prev]);
-
+  const requestSession = async (booking: SessionBooking) => {
     try {
-      await Promise.all([
-        api.updateSession(sessionId, updates),
-        api.updateUser(learner.id, { creditsAvailable: nextAvailable, creditsHeld: nextHeld }),
-        api.createTransaction(newTx),
-      ]);
-    } catch (err) {
-      console.error('MongoDB sync error joining session:', err);
+      const session = await api.createSession({ ...booking, status: 'requested' });
+      upsertSession(session);
+      await refreshWallet();
+      addToast('Booking requested', `${session.creditCost} credits held while the teacher responds.`, 'success');
+      return true;
+    } catch (error) {
+      addToast('Could not book session', error instanceof Error ? error.message : 'Please try again.', 'error');
+      return false;
     }
-
-    addToast(
-      'Spot reserved!',
-      `You joined "${session.skillName}" with ${session.teacherName}. 1 credit is held in escrow.`,
-      'success'
-    );
   };
 
-  // 1. Request a Session
-  const requestSession = (booking: Omit<Session, 'id' | 'createdAt' | 'status' | 'creditCost' | 'creditHeld' | 'teacherConfirmed' | 'learnerConfirmed'>) => {
-    const newSession: Session = {
-      ...booking,
-      id: 'ses_' + Date.now(),
-      createdAt: new Date().toISOString(),
-      status: 'requested',
-      creditCost: 1,
-      creditHeld: false,
-      teacherConfirmed: false,
-      learnerConfirmed: false,
-    };
-
-    setSessions((prev) => [newSession, ...prev]);
-    api.createSession(newSession).catch((err) => console.error('MongoDB sync error:', err));
-
-    addToast(
-      'Session request submitted!',
-      `Waiting for ${booking.teacherName} to accept. 1 credit will be held in escrow upon acceptance.`,
-      'info'
-    );
-  };
-
-  // 2. Accept Session
-  const acceptSession = (sessionId: string) => {
-    const session = sessions.find((s) => s.id === sessionId);
-    const meetingLink = session?.meetingLocationOrLink || 'https://meet.google.com/swp-' + Math.random().toString(36).substring(2, 8);
-
-    setSessions((prev) =>
-      prev.map((s) => {
-        if (s.id !== sessionId) return s;
-        return {
-          ...s,
-          status: 'accepted',
-          creditHeld: true,
-          meetingLocationOrLink: meetingLink,
-        };
-      })
-    );
-
-    api.updateSession(sessionId, {
-      status: 'accepted',
-      creditHeld: true,
-      meetingLocationOrLink: meetingLink,
-    }).catch((err) => console.error('MongoDB sync error:', err));
-
-    if (session) {
-      if (session.learnerId === currentUser.id) {
-        setCurrentUser((u) => {
-          const next = {
-            ...u,
-            creditsAvailable: Math.max(0, u.creditsAvailable - 1),
-            creditsHeld: u.creditsHeld + 1,
-          };
-          api.updateUser(u.id, {
-            creditsAvailable: next.creditsAvailable,
-            creditsHeld: next.creditsHeld,
-          }).catch(() => {});
-          return next;
-        });
-      }
-
-      const newTx: CreditTransaction = {
-        id: 'tx_' + Date.now(),
-        date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        type: 'held',
-        sessionId: session.id,
-        sessionTitle: `${session.skillName} with ${session.teacherName}`,
-        amount: -1,
-        status: 'escrow',
-        description: `Session accepted: 1 Credit held in escrow for ${session.skillName}.`,
-      };
-      setTransactions((prev) => [newTx, ...prev]);
-      api.createTransaction(newTx).catch(() => {});
-    }
-
-    addToast(
-      'Session accepted!',
-      '1 credit is securely placed into escrow until the session is completed.',
-      'success'
-    );
-  };
-
-  // 3. Decline Session
-  const declineSession = (sessionId: string) => {
-    setSessions((prev) =>
-      prev.map((s) => (s.id === sessionId ? { ...s, status: 'declined' } : s))
-    );
-    api.updateSession(sessionId, { status: 'declined' }).catch(() => {});
-    addToast('Session request declined', 'The requester has been notified.', 'info');
-  };
-
-  // 4. Cancel Session
-  const cancelSession = (sessionId: string) => {
-    const session = sessions.find((s) => s.id === sessionId);
-    if (!session) return;
-
-    if (session.creditHeld) {
-      if (session.learnerId === currentUser.id) {
-        setCurrentUser((u) => {
-          const next = {
-            ...u,
-            creditsAvailable: u.creditsAvailable + 1,
-            creditsHeld: Math.max(0, u.creditsHeld - 1),
-          };
-          api.updateUser(u.id, {
-            creditsAvailable: next.creditsAvailable,
-            creditsHeld: next.creditsHeld,
-          }).catch(() => {});
-          return next;
-        });
-      }
-      const refundTx: CreditTransaction = {
-        id: 'tx_' + Date.now(),
-        date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        type: 'refunded',
-        sessionId: session.id,
-        sessionTitle: `${session.skillName}`,
-        amount: 1,
-        status: 'completed',
-        description: 'Session cancelled: 1 Credit returned from escrow to available balance.',
-      };
-      setTransactions((prev) => [refundTx, ...prev]);
-      api.createTransaction(refundTx).catch(() => {});
-    }
-
-    setSessions((prev) =>
-      prev.map((s) => (s.id === sessionId ? { ...s, status: 'cancelled', creditHeld: false } : s))
-    );
-    api.updateSession(sessionId, { status: 'cancelled', creditHeld: false }).catch(() => {});
-    addToast('Session cancelled', 'The held credit (if any) was returned to the learner.', 'warning');
-  };
-
-  // 5. Mark Completed by one party
-  const markSessionCompleted = (sessionId: string) => {
-    const session = sessions.find((s) => s.id === sessionId);
-    if (!session) return;
-
-    const isTeacher = session.teacherId === currentUser.id;
-    const isLearner = session.learnerId === currentUser.id;
-
-    const teacherConfirmed = isTeacher ? true : session.teacherConfirmed;
-    const learnerConfirmed = isLearner ? true : session.learnerConfirmed;
-    const bothConfirmed = teacherConfirmed && learnerConfirmed;
-    const nextStatus = bothConfirmed ? 'settled' : 'awaiting_confirmation';
-
-    setSessions((prev) =>
-      prev.map((s) => {
-        if (s.id !== sessionId) return s;
-        return {
-          ...s,
-          teacherConfirmed,
-          learnerConfirmed,
-          status: nextStatus,
-        };
-      })
-    );
-
-    api.updateSession(sessionId, {
-      teacherConfirmed,
-      learnerConfirmed,
-      status: nextStatus,
-    }).catch(() => {});
-
-    addToast(
-      'Session marked as complete!',
-      'Waiting for partner confirmation to release the held credit.',
-      'info'
-    );
-  };
-
-  // 6. Confirm Session Completion -> Releases credit
-  const confirmSessionCompletion = (sessionId: string) => {
-    const session = sessions.find((s) => s.id === sessionId);
-    if (!session || session.status === 'settled') return;
-
-    const isTeacher = session.teacherId === currentUser.id;
-    const isLearner = session.learnerId === currentUser.id;
-
-    setSessions((prev) =>
-      prev.map((s) => {
-        if (s.id !== sessionId) return s;
-        return {
-          ...s,
-          teacherConfirmed: true,
-          learnerConfirmed: true,
-          status: 'settled',
-          creditHeld: false,
-        };
-      })
-    );
-
-    api.updateSession(sessionId, {
-      teacherConfirmed: true,
-      learnerConfirmed: true,
-      status: 'settled',
-      creditHeld: false,
-    }).catch(() => {});
-
-    if (isLearner) {
-      setCurrentUser((u) => {
-        const next = {
-          ...u,
-          creditsHeld: Math.max(0, u.creditsHeld - 1),
-        };
-        api.updateUser(u.id, { creditsHeld: next.creditsHeld }).catch(() => {});
-        return next;
-      });
-    }
-
-    if (isTeacher) {
-      setCurrentUser((u) => {
-        const next = {
-          ...u,
-          creditsAvailable: u.creditsAvailable + 1,
-        };
-        api.updateUser(u.id, { creditsAvailable: next.creditsAvailable }).catch(() => {});
-        return next;
-      });
-    }
-
-    const releaseTx: CreditTransaction = {
-      id: 'tx_' + Date.now(),
-      date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      type: isTeacher ? 'earned' : 'released',
-      sessionId: session.id,
-      sessionTitle: `${session.skillName}`,
-      amount: 1,
-      status: 'completed',
-      description: isTeacher
-        ? `Taught 30m session on ${session.skillName}: +1 Credit earned.`
-        : `Mutual confirmation complete: 1 Credit transferred to ${session.teacherName}.`,
-    };
-
-    setTransactions((prev) => [releaseTx, ...prev]);
-    api.createTransaction(releaseTx).catch(() => {});
-
+  const requestHostedSlot = async (id: string) => {
     try {
-      confetti({
-        particleCount: 80,
-        spread: 60,
-        origin: { y: 0.6 },
-        colors: ['#063F83', '#C5E9DC', '#1769AA', '#16845B'],
-      });
-    } catch {
-      // ignore
+      const { session, slot } = await api.requestHostedSlot(id);
+      upsertSession(slot);
+      upsertSession(session);
+      await refreshWallet();
+      addToast('Request sent', `${session.creditCost} credits held while the teacher responds.`, 'success');
+      return true;
+    } catch (error) {
+      addToast('Could not request slot', error instanceof Error ? error.message : 'Please try again.', 'error');
+      return false;
     }
-
-    addToast(
-      'Session confirmed and settled!',
-      '1 credit has been released to the teacher. Thank you for learning together!',
-      'success'
-    );
   };
+
+  const changeSession = async (id: string, action: SessionAction) => {
+    try {
+      const { session, slot } = await api.updateSession(id, action);
+      upsertSession(session);
+      if (slot) upsertSession(slot);
+      await refreshWallet();
+      const message = {
+        accept: 'Session confirmed.',
+        decline: 'Booking declined.',
+        cancel: 'Session cancelled.',
+        complete: session.status === 'settled' ? 'Credits transferred to the teacher.' : 'Completion recorded. Waiting for your partner.',
+        'report-no-show': 'No-show reported. An admin will review the booking.',
+      }[action];
+      if (action !== 'accept' || !socket.connected) addToast(message, undefined, 'success');
+    } catch (error) {
+      addToast('Could not update session', error instanceof Error ? error.message : 'Please try again.', 'error');
+    }
+  };
+
+  const acceptSession = (id: string) => changeSession(id, 'accept');
+  const declineSession = (id: string) => changeSession(id, 'decline');
+  const cancelSession = (id: string) => changeSession(id, 'cancel');
+  const markSessionCompleted = (id: string) => changeSession(id, 'complete');
+  const reportNoShow = (id: string) => changeSession(id, 'report-no-show');
 
   // 7. Add Review
   const addReview = (sessionId: string, recipientId: string, rating: number, comment: string, skillName: string) => {
@@ -955,7 +707,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const joinConversation = useCallback((conversationId: string) => {
     if (!conversationId) return;
     activeConvRef.current = conversationId;
-    socket.emit('conversation:join', conversationId);
   }, []);
 
   const leaveConversation = useCallback((conversationId: string) => {
@@ -963,23 +714,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (activeConvRef.current === conversationId) {
       activeConvRef.current = null;
     }
-    socket.emit('conversation:leave', conversationId);
   }, []);
 
   const emitTyping = useCallback((conversationId: string, isTyping: boolean) => {
-    if (!conversationId) return;
-    if (isTyping) {
-      socket.emit('typing:start', {
-        conversationId,
-        userId: currentUserRef.current.id,
-        userName: currentUserRef.current.name,
-      });
-    } else {
-      socket.emit('typing:stop', {
-        conversationId,
-        userId: currentUserRef.current.id,
-      });
-    }
+    if (!conversationId || !socket.connected) return;
+    socket.emit(isTyping ? 'typing:start' : 'typing:stop', conversationId);
   }, []);
 
   const markConversationRead = useCallback((conversationId: string) => {
@@ -987,89 +726,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setConversations((prev) =>
       prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))
     );
-    socket.emit('message:read', {
-      conversationId,
-      userId: currentUserRef.current.id,
-    });
+    if (socket.connected) socket.emit('message:read', conversationId);
   }, []);
 
-  const sendMessage = (conversationId: string, text: string) => {
-    const conv = conversations.find((c) => c.id === conversationId);
-    if (!conv) return;
-
-    const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const newMsg: Message = {
-      id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      conversationId,
-      senderId: currentUser.id,
-      receiverId: conv.participantId,
-      text,
-      timestamp,
-      read: false,
-    };
-
-    // Optimistic local state update
-    setMessages((prev) => ({
-      ...prev,
-      [conversationId]: [...(prev[conversationId] || []), newMsg],
-    }));
-
-    setConversations((prev) =>
-      prev.map((c) =>
-        c.id === conversationId
-          ? { ...c, lastMessage: text, lastMessageTimestamp: timestamp }
-          : c
-      )
-    );
-
-    // Stop typing indicator & send over Socket.IO (fallback to REST if socket disconnected)
+  const sendMessage = async (conversationId: string, text: string) => {
     emitTyping(conversationId, false);
-    if (socket.connected) {
-      socket.emit('message:send', newMsg);
-    } else {
-      api.sendMessage(newMsg).catch(() => {});
+    try {
+      const payload = { conversationId, text, timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
+      if (socket.connected) {
+        const response = await socket.timeout(10000).emitWithAck('message:send', payload);
+        if (!response?.ok) throw new Error(response?.error || 'Please try again.');
+        recordMessage(response.message);
+      } else {
+        recordMessage(await api.sendMessage(payload));
+      }
+      return true;
+    } catch (error) {
+      addToast('Could not send message', error instanceof Error ? error.message : 'Please try again.', 'error');
+      return false;
     }
   };
 
-  const startOrGetConversation = (peerId: string): string => {
+  const startOrGetConversation = async (peerId: string) => {
     const existing = conversations.find((c) => c.participantId === peerId);
     if (existing) return existing.id;
 
-    const peer = users.find((u) => u.id === peerId);
-    const newConvId = 'conv_' + (peer ? peer.name.toLowerCase().replace(/\s+/g, '_') : Date.now());
-
-    const newConv: Conversation = {
-      id: newConvId,
-      participantId: peerId,
-      participantName: peer ? peer.name : 'Peer',
-      participantAvatar: peer?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200',
-      participantMajor: peer?.major || 'Student',
-      participantSkill: peer?.skillsTeaching[0]?.skillName || 'Skill Exchange',
-      lastMessage: 'Started a new conversation',
-      lastMessageTimestamp: 'Just now',
-      unreadCount: 0,
-    };
-
-    setConversations((prev) => [newConv, ...prev]);
-    setMessages((prev) => ({ ...prev, [newConvId]: [] }));
-    api.createConversation(newConv).catch(() => {});
-    return newConvId;
+    const token = getAuthToken();
+    try {
+      const conversation = await api.createConversation(peerId);
+      if (!token || token !== getAuthToken()) return;
+      setConversations((prev) => prev.some((c) => c.id === conversation.id) ? prev : [conversation, ...prev]);
+      return conversation.id;
+    } catch (error) {
+      addToast('Could not open chat', error instanceof Error ? error.message : 'Please try again.', 'error');
+    }
   };
 
-  // 9. Admin Disputes
-  const resolveDispute = (disputeId: string, action: 'resolve' | 'refund' | 'dismiss') => {
-    const nextStatus = action === 'dismiss' ? 'dismissed' : 'resolved';
-    setDisputes((prev) =>
-      prev.map((d) => (d.id === disputeId ? { ...d, status: nextStatus } : d))
-    );
-    api.updateDispute(disputeId, { status: nextStatus }).catch(() => {});
-
-    if (action === 'refund') {
-      addToast('Dispute resolved with Credit Refund', 'The held credit was returned to the reporting user.', 'success');
-    } else if (action === 'resolve') {
-      addToast('Dispute marked as Resolved', 'Both parties have been notified of resolution.', 'success');
-    } else {
-      addToast('Dispute dismissed', 'No policy violation was found.', 'info');
+const resolveDispute = async (disputeId: string, action: 'resolve' | 'refund' | 'dismiss') => {
+    try {
+      const dispute = await api.updateDispute(disputeId, action);
+      setDisputes((prev) => prev.map((item) => item.id === dispute.id ? dispute : item));
+      addToast(action === 'refund' ? 'Held credits returned to the learner.' : 'Dispute reviewed.', undefined, 'success');
+    } catch (error) {
+      addToast('Could not review dispute', error instanceof Error ? error.message : 'Please try again.', 'error');
     }
   };
 
@@ -1099,13 +798,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         logoutUser,
         refreshFromDatabase,
         hostSession,
-        joinHostedSession,
+        requestHostedSlot,
         requestSession,
         acceptSession,
         declineSession,
         cancelSession,
         markSessionCompleted,
-        confirmSessionCompletion,
+        reportNoShow,
         addReview,
         sendMessage,
         startOrGetConversation,

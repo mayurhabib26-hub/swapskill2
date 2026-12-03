@@ -1,257 +1,125 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
+import { ArrowRight, CalendarDays, History, Inbox, Search, X } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
-import { useApp } from '../context/AppContext';
 import { SessionCard } from '../components/sessions/SessionCard';
-import { HostSessionDialog } from '../components/sessions/HostSessionDialog';
-import {
-  Calendar,
-  Search,
-  ArrowRight,
-  PlusCircle,
-} from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { useApp } from '../context/AppContext';
+import type { SessionStatus } from '../types';
 
-export const SessionsPage: React.FC = () => {
-  const { sessions, currentUser } = useApp();
+const tabs = [
+  { id: 'active', label: 'Active', Icon: CalendarDays, empty: 'No active sessions', hint: 'Accepted bookings will appear here.' },
+  { id: 'requests', label: 'Requests', Icon: Inbox, empty: 'No pending requests', hint: 'Requests you send or receive will appear here.' },
+  { id: 'history', label: 'History', Icon: History, empty: 'No past sessions', hint: 'Completed, declined, and cancelled sessions will appear here.' },
+] as const;
 
-  const [activeTab, setActiveTab] = useState<
-    'upcoming' | 'hosted' | 'pending' | 'awaiting' | 'completed' | 'cancelled'
-  >('upcoming');
+type SessionTab = (typeof tabs)[number]['id'];
+
+const statusTab: Record<SessionStatus, SessionTab | null> = {
+  open: null,
+  accepted: 'active',
+  awaiting_confirmation: 'active',
+  completed: 'active',
+  requested: 'requests',
+  settled: 'history',
+  declined: 'history',
+  cancelled: 'history',
+};
+
+export function SessionsPage() {
+  const { sessions, currentUser, isDbLoading } = useApp();
+  const [params, setParams] = useSearchParams();
   const [searchQuery, setSearchQuery] = useState('');
-  const [hostModalOpen, setHostModalOpen] = useState(false);
 
-  // Filter sessions involving current user
-  const userSessions = sessions.filter(
-    (s) => s.teacherId === currentUser.id || s.learnerId === currentUser.id
+  const tabParam = params.get('tab');
+  const currentTab = tabs.find((tab) => tab.id === (tabParam === 'pending' ? 'requests' : tabParam)) || tabs[0];
+  const query = searchQuery.trim().toLowerCase();
+  const mySessions = sessions.filter((session) =>
+    currentUser.id && statusTab[session.status] !== null &&
+    (session.teacherId === currentUser.id || session.learnerId === currentUser.id),
   );
-
-  // Group by tab criteria
-  const upcomingList = userSessions.filter((s) => s.status === 'accepted');
-  const hostedOpenList = userSessions.filter(
-    (s) => s.status === 'open' && s.teacherId === currentUser.id
+  const requests = mySessions.filter((session) => session.status === 'requested');
+  const incomingRequests = requests.filter((session) => session.teacherId === currentUser.id).length;
+  const visibleSessions = mySessions.filter((session) =>
+    statusTab[session.status] === currentTab.id &&
+    (!query || [session.skillName, session.title, session.teacherName, session.learnerName]
+      .some((value) => value?.toLowerCase().includes(query))),
   );
-  const pendingList = userSessions.filter((s) => s.status === 'requested');
-  const awaitingList = userSessions.filter((s) => s.status === 'awaiting_confirmation');
-  const completedList = userSessions.filter((s) => s.status === 'settled');
-  const cancelledList = userSessions.filter(
-    (s) => s.status === 'cancelled' || s.status === 'declined'
-  );
-
-  const getActiveList = () => {
-    switch (activeTab) {
-      case 'upcoming':
-        return upcomingList;
-      case 'hosted':
-        return hostedOpenList;
-      case 'pending':
-        return pendingList;
-      case 'awaiting':
-        return awaitingList;
-      case 'completed':
-        return completedList;
-      case 'cancelled':
-        return cancelledList;
-      default:
-        return upcomingList;
-    }
-  };
-
-  const currentList = getActiveList().filter((s) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      s.skillName.toLowerCase().includes(q) ||
-      s.teacherName.toLowerCase().includes(q) ||
-      s.learnerName.toLowerCase().includes(q)
-    );
-  });
+  const EmptyIcon = query ? Search : currentTab.Icon;
+  const selectTab = (tab: SessionTab) => setParams(tab === 'active' ? {} : { tab });
 
   return (
-    <AppShell pageTitle="My Sessions">
+    <AppShell pageTitle="My Sessions" showSkillSearch={false}>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-[#E2EAE6] shadow-card flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold text-[#063F83] bg-[#EAF6F0] border border-[#C5E9DC] mb-2">
-              <Calendar className="w-3.5 h-3.5 text-[#16845B]" />
-              <span>Session Management</span>
+        <header className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-[#D5E6DE] bg-gradient-to-br from-[#EEF4FA] via-[#F3F8F7] to-[#E9F4EE] p-5 sm:p-7">
+          <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+            <span className="shrink-0 rounded-2xl border border-white bg-white/80 p-3 text-[#137453] shadow-soft">
+              <CalendarDays aria-hidden="true" className="h-5 w-5 sm:h-6 sm:w-6" />
+            </span>
+            <div>
+              <h1 className="font-heading text-2xl font-extrabold tracking-tight text-[#152238] sm:text-4xl">My Sessions</h1>
+              <p className="mt-1 text-sm text-[#435970]">Manage your bookings and requests.</p>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#152238] tracking-tight">
-              30-Minute Learning Sessions
-            </h1>
-            <p className="mt-1 text-sm text-[#64748B]">
-              Track your upcoming peer mentorships, approve requests, and release held credits upon mutual confirmation.
-            </p>
           </div>
-
-          <Link
-            to="/explore"
-            className="inline-flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-xs sm:text-sm text-white bg-[#063F83] hover:bg-[#082B50] shadow-sm transition-all flex-shrink-0"
-          >
-            <span>Book New Session</span>
-            <ArrowRight className="w-4 h-4" />
+          <Link to="/explore" className="inline-flex items-center gap-2 rounded-xl bg-[#137453] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#0D5D42]">
+            Find a session <ArrowRight aria-hidden="true" className="h-4 w-4" />
           </Link>
-        </div>
+        </header>
 
-        {/* Tab Controls & Search */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          {/* Tabs */}
-          <div className="flex items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-[#E2EAE6] shadow-sm overflow-x-auto scrollbar-none">
-            <button
-              onClick={() => setActiveTab('upcoming')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-2 ${
-                activeTab === 'upcoming'
-                  ? 'bg-[#063F83] text-white shadow-sm'
-                  : 'text-[#64748B] hover:text-[#152238]'
-              }`}
-            >
-              <span>Upcoming</span>
-              <span
-                className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                  activeTab === 'upcoming' ? 'bg-white/20 text-white' : 'bg-[#EAF6F0] text-[#063F83]'
-                }`}
-              >
-                {upcomingList.length}
-              </span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('hosted')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-2 ${
-                activeTab === 'hosted'
-                  ? 'bg-[#063F83] text-white shadow-sm'
-                  : 'text-[#64748B] hover:text-[#152238]'
-              }`}
-            >
-              <span>Hosting (Open)</span>
-              {hostedOpenList.length > 0 && (
-                <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                    activeTab === 'hosted' ? 'bg-white/20 text-white' : 'bg-[#EAF6F0] text-[#16845B]'
-                  }`}
-                >
-                  {hostedOpenList.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              onClick={() => setActiveTab('pending')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-2 ${
-                activeTab === 'pending'
-                  ? 'bg-[#063F83] text-white shadow-sm'
-                  : 'text-[#64748B] hover:text-[#152238]'
-              }`}
-            >
-              <span>Pending Requests</span>
-              {pendingList.length > 0 && (
-                <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-amber-500 text-white">
-                  {pendingList.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              onClick={() => setActiveTab('awaiting')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-2 ${
-                activeTab === 'awaiting'
-                  ? 'bg-[#063F83] text-white shadow-sm'
-                  : 'text-[#64748B] hover:text-[#152238]'
-              }`}
-            >
-              <span>Awaiting Confirmation</span>
-              {awaitingList.length > 0 && (
-                <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-purple-600 text-white animate-pulse">
-                  {awaitingList.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              onClick={() => setActiveTab('completed')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-                activeTab === 'completed'
-                  ? 'bg-[#063F83] text-white shadow-sm'
-                  : 'text-[#64748B] hover:text-[#152238]'
-              }`}
-            >
-              Completed ({completedList.length})
-            </button>
-
-            <button
-              onClick={() => setActiveTab('cancelled')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-                activeTab === 'cancelled'
-                  ? 'bg-[#063F83] text-white shadow-sm'
-                  : 'text-[#64748B] hover:text-[#152238]'
-              }`}
-            >
-              Cancelled
-            </button>
-          </div>
-
-          {/* Quick Search */}
-          <div className="relative max-w-xs w-full">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search sessions..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#E2EAE6] bg-white text-xs text-[#152238] focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-            />
-          </div>
-        </div>
-
-        {/* Sessions Grid / List */}
-        {currentList.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {currentList.map((session) => (
-              <SessionCard key={session.id} session={session} />
+        <div className="flex flex-col-reverse justify-between gap-3 border-b border-[#DCE9E3] sm:flex-row sm:items-end">
+          <div role="group" aria-label="Session views" className="flex gap-2 sm:gap-5">
+            {tabs.map(({ id, label, Icon }) => (
+              <button type="button" key={id} aria-pressed={currentTab.id === id} onClick={() => selectTab(id)}
+                className={`inline-flex flex-1 items-center justify-center gap-1.5 border-b-2 px-1.5 pb-3 text-sm font-bold transition-colors sm:flex-none ${
+                  currentTab.id === id ? 'border-[#137453] text-[#0C5B41]' : 'border-transparent text-[#51647B] hover:text-[#152238]'
+                }`}>
+                <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />{label}
+                {id === 'requests' && incomingRequests > 0 && (
+                  <span className="rounded-full bg-[#E1F0E8] px-1.5 text-xs text-[#0C5B41]">
+                    {incomingRequests}<span className="sr-only"> to review</span>
+                  </span>
+                )}
+              </button>
             ))}
           </div>
+          {(mySessions.length > 1 || searchQuery) && <div className="relative w-full sm:mb-2 sm:max-w-xs">
+            <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#137453]" />
+            <input type="search" aria-label="Search sessions" placeholder="Search sessions"
+              value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)}
+              className="w-full rounded-xl border border-[#D5E6DE] bg-white py-2 pl-9 pr-3 text-sm text-[#152238] focus:outline-none focus:ring-2 focus:ring-[#137453]" />
+          </div>}
+        </div>
+
+        {isDbLoading && mySessions.length === 0 ? (
+          <p role="status" className="py-4 text-sm text-[#51647B]">Loading your sessions…</p>
+        ) : visibleSessions.length > 0 ? (
+          <div className="grid gap-4 md:grid-cols-2">
+            {visibleSessions.map((session) => <SessionCard key={session.id} session={session} />)}
+          </div>
         ) : (
-          <div className="bg-white rounded-3xl p-12 border border-[#E2EAE6] text-center shadow-sm">
-            <Calendar className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-            <h3 className="font-heading font-bold text-base text-[#152238]">
-              No sessions in this section
-            </h3>
-            <p className="text-xs text-[#64748B] max-w-sm mx-auto mt-1 mb-6">
-              {activeTab === 'hosted'
-                ? 'Publish an open 30-minute session so other students can learn from you and earn you +1 credit.'
-                : activeTab === 'pending'
-                ? 'No incoming booking requests require your review right now.'
-                : activeTab === 'awaiting'
-                ? 'No sessions are currently waiting for mutual completion confirmation.'
-                : 'Browse our peer directory to request or schedule your next skill swap.'}
-            </p>
-            {activeTab === 'hosted' ? (
-              <button
-                type="button"
-                onClick={() => setHostModalOpen(true)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-[#16845B] hover:bg-[#126b4a] shadow-sm transition-all cursor-pointer"
-              >
-                <PlusCircle className="w-4 h-4" />
-                <span>Host Your First Session</span>
+          <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-[#C8DAD1] bg-white/70 px-5 py-8 text-center">
+            <span className="mb-1 rounded-xl bg-[#EAF3EF] p-2.5 text-[#137453]">
+              <EmptyIcon aria-hidden="true" className="h-5 w-5" />
+            </span>
+            <h2 className="font-heading text-base font-extrabold text-[#152238]">
+              {query ? 'No sessions match your search' : currentTab.empty}
+            </h2>
+            {query ? (
+              <button type="button" onClick={() => setSearchQuery('')} className="inline-flex items-center gap-1 text-sm font-bold text-[#063F83] hover:underline">
+                <X aria-hidden="true" className="h-4 w-4" /> Clear search
               </button>
             ) : (
-              <Link
-                to="/explore"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-[#063F83] hover:bg-[#082B50] shadow-sm transition-all"
-              >
-                <span>Explore Student Mentors</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
+              <>
+                <p className="text-sm text-[#51647B]">{currentTab.hint}</p>
+                {currentTab.id === 'active' && requests.length > 0 && (
+                  <button type="button" onClick={() => selectTab('requests')} className="mt-1 inline-flex items-center gap-1.5 text-sm font-bold text-[#063F83] hover:underline">
+                    View pending requests <ArrowRight aria-hidden="true" className="h-4 w-4" />
+                  </button>
+                )}
+              </>
             )}
           </div>
         )}
       </div>
-
-      <HostSessionDialog
-        isOpen={hostModalOpen}
-        onClose={() => setHostModalOpen(false)}
-        onSuccess={() => setActiveTab('hosted')}
-      />
     </AppShell>
   );
-};
+}

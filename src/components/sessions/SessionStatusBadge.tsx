@@ -22,7 +22,7 @@ export const SessionStatusBadge: React.FC<{ status: SessionStatus }> = ({ status
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#EAF6F0] text-[#063F83] border border-[#C5E9DC]">
           <Lock className="w-3 h-3 text-[#16845B]" />
-          <span>Accepted · 1 Credit Held</span>
+          <span>Accepted</span>
         </span>
       );
     case 'awaiting_confirmation':
@@ -36,7 +36,7 @@ export const SessionStatusBadge: React.FC<{ status: SessionStatus }> = ({ status
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-[#16845B] border border-emerald-200">
           <CheckCircle2 className="w-3 h-3 text-[#16845B]" />
-          <span>Settled · Credit Released</span>
+          <span>Settled</span>
         </span>
       );
     case 'declined':

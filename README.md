@@ -3,7 +3,7 @@
 Peer-to-peer student skill exchange platform built with a **React (Vite)** frontend, **Node.js + Express** backend, **MongoDB Atlas** persistence, and **Socket.IO** for real-time communication.
 
 ## Features
-- **Time-Banking Architecture**: Zero-cash, escrow-protected 1-credit exchange per 30-minute session.
+- **Time-Banking Architecture**: New accounts receive 2 starter credits. A 30-, 60-, or 90-minute lesson costs 2, 4, or 6 credits. Booking reserves credits in escrow, and both participants confirm completion to pay the teacher. Teacher cancellations and approved no-show reports return credits to the learner. Credits never expire or convert to cash.
 - **Real-Time Messaging (Socket.IO)**:
   - Instant live messaging across connected clients
   - Real-time online/offline presence indicators
@@ -22,6 +22,8 @@ Peer-to-peer student skill exchange platform built with a **React (Vite)** front
 - **Tooling**: tsx, concurrently, dotenv
 
 ## Getting Started
+
+Select **Host a Session** to open the form. Add your lesson details, available times, and a Google Meet link, then publish it to **Explore Skills**. Learners can open the listing and choose a time to request. Review their requests on the Host page. Confirmed bookings display the meeting link on both participants’ dashboards.
 
 ### 1. Install Dependencies
 ```bash

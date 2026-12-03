@@ -1,376 +1,258 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { ArrowLeft, ArrowUpRight, Check, CheckCheck, MessageCircle, Search, Send, ShieldCheck } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
 import { useApp } from '../context/AppContext';
-import {
-  Search,
-  Send,
-  ArrowLeft,
-  ExternalLink,
-  ShieldCheck,
-  Check,
-  CheckCheck,
-  Wifi,
-  WifiOff,
-} from 'lucide-react';
+import type { Conversation, Message } from '../types';
 
-export const MessagesPage: React.FC = () => {
-  const {
-    conversations,
-    messages,
-    currentUser,
-    sendMessage,
-    users,
-    isSocketConnected,
-    onlineUserIds,
-    typingUsers,
-    joinConversation,
-    leaveConversation,
-    emitTyping,
-    markConversationRead,
-  } = useApp();
-  const [searchParams, setSearchParams] = useSearchParams();
+const desktopQuery = '(min-width: 1024px)';
+const subscribeToDesktopView = (listener: () => void) => {
+  const media = window.matchMedia(desktopQuery);
+  media.addEventListener('change', listener);
+  return () => media.removeEventListener('change', listener);
+};
+const getDesktopView = () => window.matchMedia(desktopQuery).matches;
+const emptyMessages: Message[] = [];
 
-  const convParam = searchParams.get('conv');
-  const [activeConvId, setActiveConvId] = useState<string>(
-    convParam || conversations[0]?.id || ''
+function ChatAvatar({ conversation, size, online }: { conversation: Conversation; size: string; online?: boolean }) {
+  const initials = conversation.participantName.trim().split(/\s+/).slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase()).join('') || '?';
+
+  return (
+    <span className={`relative inline-flex shrink-0 ${size}`}>
+      {conversation.participantAvatar
+        ? <img src={conversation.participantAvatar} alt="" className="h-full w-full rounded-full object-cover" />
+        : <span aria-hidden="true" className="flex h-full w-full items-center justify-center rounded-full bg-[#DFEFE7] text-xs font-bold text-[#0C5B41]">{initials}</span>}
+      {online && <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-[#16845B]" aria-hidden="true" />}
+    </span>
   );
-  const [messageInput, setMessageInput] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [mobileChatView, setMobileChatView] = useState<boolean>(!!convParam);
+}
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+function ChatThread({ conversation, history, draft, updateDraft }: {
+  conversation: Conversation;
+  history: Message[];
+  draft: string;
+  updateDraft: (text: string, replaceOnly?: string) => void;
+}) {
+  const { currentUser, isSocketConnected, onlineUserIds, typingUsers, users,
+    joinConversation, leaveConversation, markConversationRead, emitTyping, sendMessage } = useApp();
+  const [sending, setSending] = useState(false);
+  const log = useRef<HTMLDivElement>(null);
+  const followMessages = useRef(true);
+  const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { id, participantId, participantName } = conversation;
+  const online = onlineUserIds.includes(participantId);
+  const typing = Boolean(typingUsers[id]);
+  const showProfile = users.some((user) => user.id === participantId);
 
-  // Sync with URL query parameter
   useEffect(() => {
-    if (convParam) {
-      setActiveConvId(convParam);
-      setMobileChatView(true);
-    }
-  }, [convParam]);
-
-  const activeConv = conversations.find((c) => c.id === activeConvId) || conversations[0];
-  const activeMessages = activeConv ? messages[activeConv.id] || [] : [];
-  const peerUser = users.find((u) => u.id === activeConv?.participantId);
-  const activeTyping = activeConv ? typingUsers[activeConv.id] : null;
-  const isPeerOnline = activeConv ? onlineUserIds.includes(activeConv.participantId) : false;
-
-  // Join active Socket.IO room & mark messages read
-  useEffect(() => {
-    if (!activeConv?.id) return;
-    joinConversation(activeConv.id);
-    markConversationRead(activeConv.id);
-
+    joinConversation(id);
+    markConversationRead(id);
     return () => {
-      leaveConversation(activeConv.id);
+      if (typingTimer.current) clearTimeout(typingTimer.current);
+      emitTyping(id, false);
+      leaveConversation(id);
     };
-  }, [activeConv?.id, joinConversation, leaveConversation, markConversationRead]);
+  }, [id, joinConversation, markConversationRead, emitTyping, leaveConversation]);
 
-  // Scroll to bottom when messages or typing state update
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, activeConvId, activeTyping]);
+    if (followMessages.current && log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [history, typing]);
 
-  const filteredConversations = conversations.filter((c) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      c.participantName.toLowerCase().includes(q) ||
-      c.lastMessage.toLowerCase().includes(q) ||
-      c.participantSkill.toLowerCase().includes(q)
-    );
-  });
-
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value;
-    setMessageInput(val);
-
-    if (!activeConv) return;
-    if (val.trim()) {
-      emitTyping(activeConv.id, true);
-      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-      typingTimeoutRef.current = setTimeout(() => {
-        emitTyping(activeConv.id, false);
-      }, 1500);
-    } else {
-      emitTyping(activeConv.id, false);
-    }
+  const write = (text: string) => {
+    updateDraft(text);
+    if (typingTimer.current) clearTimeout(typingTimer.current);
+    emitTyping(id, Boolean(text.trim()));
+    if (text.trim()) typingTimer.current = setTimeout(() => emitTyping(id, false), 1500);
   };
 
-  const handleSendMessage = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!messageInput.trim() || !activeConv) return;
-
-    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-    sendMessage(activeConv.id, messageInput.trim());
-    setMessageInput('');
-  };
-
-  const handleSelectConv = (id: string) => {
-    setActiveConvId(id);
-    setSearchParams({ conv: id });
-    setMobileChatView(true);
+  const send = async (event: FormEvent) => {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text || sending) return;
+    if (typingTimer.current) clearTimeout(typingTimer.current);
+    setSending(true);
+    followMessages.current = true;
+    if (await sendMessage(id, text)) updateDraft('', draft);
+    setSending(false);
   };
 
   return (
-    <AppShell pageTitle="Messages">
-      <div className="bg-white rounded-3xl border border-[#E2EAE6] shadow-card overflow-hidden h-[calc(100vh-140px)] min-h-[500px] flex">
-        {/* Left Panel: Conversation List */}
-        <div
-          className={`w-full lg:w-80 flex-shrink-0 border-r border-[#E2EAE6] flex flex-col ${
-            mobileChatView ? 'hidden lg:flex' : 'flex'
-          }`}
-        >
-          {/* Search Header */}
-          <div className="p-4 border-b border-[#E2EAE6] bg-[#F7FAF8]">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="font-heading font-extrabold text-base text-[#152238]">
-                Chats & Discussions
-              </h2>
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                  isSocketConnected
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-amber-50 text-amber-700 border border-amber-200'
-                }`}
-                title={isSocketConnected ? 'Real-time Socket.IO connected' : 'Connecting to real-time server...'}
-              >
-                {isSocketConnected ? (
-                  <>
-                    <Wifi className="w-3 h-3" />
-                    <span>Live</span>
-                  </>
-                ) : (
-                  <>
-                    <WifiOff className="w-3 h-3" />
-                    <span>Offline</span>
-                  </>
-                )}
-              </span>
+    <>
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[#DCE9E3] bg-white px-3 py-3 sm:px-5">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <Link to="/messages" aria-label="Back to conversations" className="shrink-0 rounded-lg p-2 text-[#28445D] hover:bg-[#EEF4F1] lg:hidden">
+            <ArrowLeft aria-hidden="true" className="h-5 w-5" />
+          </Link>
+          <ChatAvatar conversation={conversation} size="h-10 w-10" online={online} />
+          <div className="min-w-0">
+            <h2 id="chat-participant" className="truncate font-heading text-base font-extrabold text-[#152238]">{participantName}</h2>
+            <p className={`truncate text-xs ${typing || online ? 'font-semibold text-[#137453]' : 'text-[#51647B]'}`}>
+              {typing ? 'Typing…' : online ? 'Online now' : 'Offline'}
+            </p>
+          </div>
+        </div>
+        {showProfile && <Link to={`/peer/${participantId}`}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#EEF4F1] px-2.5 py-2 text-xs font-bold text-[#0C5B41] hover:bg-[#DDECE4] sm:px-3">
+          View profile <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" />
+        </Link>}
+      </header>
+
+      <div ref={log} role="log" aria-labelledby="chat-participant" tabIndex={0}
+        onScroll={(event) => {
+          const pane = event.currentTarget;
+          followMessages.current = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 48;
+        }}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#137453] sm:px-5">
+        <div className="mx-auto flex min-h-full max-w-3xl flex-col gap-4">
+          {history.length === 0 ? (
+            <div className="m-auto flex flex-col items-center gap-2 px-4 py-5 text-center">
+              <span className="rounded-xl bg-[#DFEFE7] p-3 text-[#137453]"><MessageCircle aria-hidden="true" className="h-5 w-5" /></span>
+              <p className="text-sm font-bold text-[#152238]">No messages yet</p>
+              <p className="text-sm text-[#51647B]">Send a message to start the conversation.</p>
             </div>
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search messages or peers..."
-                className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#E2EAE6] bg-white text-xs text-[#152238] focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-              />
+          ) : history.map((message) => {
+            const sent = message.senderId === currentUser.id;
+            const Receipt = message.read ? CheckCheck : Check;
+            return (
+              <div key={message.id} className={`flex items-end gap-2 ${sent ? 'justify-end' : 'justify-start'}`}>
+                {!sent && <ChatAvatar conversation={conversation} size="mb-5 h-7 w-7" />}
+                <div className={`flex min-w-0 max-w-[86%] flex-col sm:max-w-[76%] ${sent ? 'items-end' : 'items-start'}`}>
+                  <p className={`max-w-full whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
+                    sent ? 'rounded-br-md bg-[#126A50] text-white' : 'rounded-bl-md border border-[#DCE9E3] bg-white text-[#152238]'
+                  }`}>
+                    <span className="sr-only">{sent ? 'You: ' : `${participantName}: `}</span>{message.text}
+                  </p>
+                  <div className="mt-1 flex items-center gap-1.5 px-1 text-xs text-[#51647B]">
+                    <span>{message.timestamp}</span>
+                    {sent && <span role="img" aria-label={message.read ? 'Read' : 'Sent'} title={message.read ? 'Read' : 'Sent'}>
+                      <Receipt aria-hidden="true" className={`h-3.5 w-3.5 ${message.read ? 'text-[#137453]' : ''}`} />
+                    </span>}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <footer className="shrink-0 border-t border-[#DCE9E3] bg-white px-3 py-3 sm:px-5">
+        <form onSubmit={send} className="mx-auto flex max-w-3xl items-center gap-2">
+          <input aria-label="Message" value={draft} onChange={(event) => write(event.target.value)}
+            placeholder="Write a message…"
+            className="min-w-0 flex-1 rounded-xl border border-[#D5E6DE] bg-[#F7FAF8] px-3.5 py-2.5 text-sm text-[#152238] placeholder:text-[#66788A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#137453]" />
+          <button type="submit" aria-label="Send message" disabled={sending || !draft.trim()}
+            className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#137453] px-3 text-sm font-bold text-white hover:bg-[#0D5D42] disabled:bg-[#E6EFEB] disabled:text-[#516C61] sm:px-4">
+            <Send aria-hidden="true" className="h-4 w-4" /><span className="hidden sm:inline">Send</span>
+          </button>
+        </form>
+        <p className="mx-auto mt-2 flex max-w-3xl items-center gap-1.5 text-xs text-[#51647B]">
+          <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[#137453]" />
+          Use SwapSkill credits for lessons. Never pay outside the app.
+        </p>
+        {!isSocketConnected && <p role="status" className="mx-auto mt-1 max-w-3xl text-xs text-amber-800">Live updates are temporarily unavailable.</p>}
+      </footer>
+    </>
+  );
+}
+
+export function MessagesPage() {
+  const { conversations: stored, users, messages, onlineUserIds, typingUsers, isDbLoading } = useApp();
+  const [params] = useSearchParams();
+  const [query, setQuery] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const desktop = useSyncExternalStore(subscribeToDesktopView, getDesktopView, () => false);
+
+  const usersById = new Map(users.map((user) => [user.id, user]));
+  const conversations = stored.map((conversation) => {
+    const peer = usersById.get(conversation.participantId);
+    if (!peer) return conversation;
+    return { ...conversation, participantName: peer.name, participantAvatar: peer.avatar,
+      participantSkill: peer.skillsTeaching?.[0]?.skillName || conversation.participantSkill };
+  });
+
+  const convParam = params.get('conv');
+  const [initialId, setInitialId] = useState(conversations[0]?.id);
+  if (!initialId && conversations[0]) setInitialId(conversations[0].id);
+  const matches = convParam ? conversations.filter((item) => item.legacyIds?.includes(convParam)) : [];
+  const active = convParam
+    ? conversations.find((item) => item.id === convParam) || (matches.length === 1 ? matches[0] : undefined)
+    : conversations.find((item) => item.id === initialId) || conversations[0];
+
+  const filter = query.trim().toLowerCase();
+  const visible = conversations.filter((item) => [item.participantName, item.lastMessage, item.participantSkill]
+    .some((value) => value.toLowerCase().includes(filter)));
+
+  return (
+    <AppShell pageTitle="Messages" showSkillSearch={false}>
+      <div className="flex h-[calc(100dvh-6rem)] min-h-[23rem] overflow-hidden rounded-3xl border border-[#DCE9E3] bg-white shadow-soft sm:h-[calc(100dvh-7rem)] lg:h-[calc(100dvh-8rem)]">
+        <aside aria-label="Conversations" className={`min-w-0 shrink-0 flex-col bg-white lg:w-[19rem] lg:border-r lg:border-[#DCE9E3] xl:w-[21rem] ${
+          convParam ? 'hidden lg:flex' : 'flex w-full'
+        }`}>
+          <div className="shrink-0 border-b border-[#DCE9E3] bg-gradient-to-br from-[#EAF4EE] to-[#F1F6F8] p-4 sm:p-5">
+            <h1 className="font-heading text-xl font-extrabold text-[#152238]">Messages</h1>
+            <div className="relative mt-3">
+              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#137453]" />
+              <input type="search" aria-label="Search conversations" placeholder="Search conversations"
+                value={query} onChange={(event) => setQuery(event.target.value)}
+                className="w-full rounded-xl border border-[#C9DCD3] bg-white py-2 pl-9 pr-3 text-sm text-[#152238] placeholder:text-[#66788A] focus:outline-none focus:ring-2 focus:ring-[#137453]" />
             </div>
           </div>
 
-          {/* Conversations List */}
-          <div className="flex-1 overflow-y-auto divide-y divide-[#F1F5F3]">
-            {filteredConversations.map((conv) => {
-              const isSelected = conv.id === activeConvId;
-              const online = onlineUserIds.includes(conv.participantId);
-              const isTyping = !!typingUsers[conv.id];
+          <nav aria-label="Open a conversation" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+            {visible.map((conversation) => {
+              const selected = active?.id === conversation.id && (desktop || Boolean(convParam));
+              const online = onlineUserIds.includes(conversation.participantId);
+              const typing = Boolean(typingUsers[conversation.id]);
               return (
-                <div
-                  key={conv.id}
-                  onClick={() => handleSelectConv(conv.id)}
-                  className={`p-4 cursor-pointer transition-colors flex items-start gap-3 ${
-                    isSelected ? 'bg-[#EAF6F0]/80' : 'hover:bg-[#F7FAF8]'
-                  }`}
-                >
-                  <div className="relative flex-shrink-0">
-                    <img
-                      src={conv.participantAvatar}
-                      alt={conv.participantName}
-                      className="w-11 h-11 rounded-full object-cover ring-2 ring-[#063F83]/10"
-                    />
-                    <span
-                      className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white ${
-                        online ? 'bg-emerald-500' : 'bg-slate-300'
-                      }`}
-                      title={online ? 'Online now' : 'Offline'}
-                    />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between mb-1">
-                      <h4 className="font-heading font-bold text-xs sm:text-sm text-[#152238] truncate">
-                        {conv.participantName}
-                      </h4>
-                      <span className="text-[10px] text-slate-400">{conv.lastMessageTimestamp}</span>
+                <Link key={conversation.id} to={`/messages?conv=${encodeURIComponent(conversation.id)}`}
+                  aria-current={selected ? 'page' : undefined}
+                  className={`mb-1 flex min-w-0 items-center gap-2.5 rounded-xl border px-2.5 py-3 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#137453] sm:px-3 ${
+                    selected ? 'border-[#C9DCD3] bg-[#EDF5F0]' : 'border-transparent hover:bg-[#F4F8F6]'
+                  }`}>
+                  <ChatAvatar conversation={conversation} size="h-10 w-10" online={online} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="truncate text-sm font-bold text-[#152238]">{conversation.participantName}</span>
+                      <span className="shrink-0 text-xs text-[#51647B]">{conversation.lastMessageTimestamp}</span>
                     </div>
-                    <p className={`text-xs truncate leading-tight ${isTyping ? 'text-[#16845B] font-semibold italic' : 'text-[#64748B]'}`}>
-                      {isTyping ? 'Typing...' : conv.lastMessage}
-                    </p>
-                    <div className="mt-1 flex items-center justify-between">
-                      <span className="text-[10px] font-semibold text-[#063F83] bg-white px-2 py-0.5 rounded border border-[#E2EAE6]">
-                        {conv.participantSkill}
-                      </span>
-                      {conv.unreadCount > 0 && (
-                        <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#16845B] text-white text-[10px] font-bold flex items-center justify-center">
-                          {conv.unreadCount}
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <p className={`truncate text-xs ${typing ? 'font-semibold text-[#137453]' : 'text-[#51647B]'}`}>
+                        {typing ? 'Typing…' : conversation.lastMessage}
+                      </p>
+                      {conversation.unreadCount > 0 && (
+                        <span className="shrink-0 rounded-full bg-[#137453] px-1.5 py-0.5 text-xs font-bold leading-none text-white">
+                          {conversation.unreadCount}<span className="sr-only"> unread messages</span>
                         </span>
                       )}
                     </div>
                   </div>
-                </div>
+                </Link>
               );
             })}
-
-            {filteredConversations.length === 0 && (
-              <div className="p-8 text-center text-xs text-[#64748B]">
-                No conversations found.
-              </div>
+            {visible.length === 0 && (
+              <p className="px-3 py-5 text-center text-sm text-[#51647B]">
+                {isDbLoading ? 'Loading conversations…' : filter ? 'No matching conversations' : 'No conversations yet'}
+              </p>
             )}
-          </div>
-        </div>
+          </nav>
+        </aside>
 
-        {/* Right Panel: Active Chat Window */}
-        <div
-          className={`flex-1 flex flex-col min-w-0 bg-[#F7FAF8] ${
-            !mobileChatView ? 'hidden lg:flex' : 'flex'
-          }`}
-        >
-          {activeConv ? (
-            <>
-              {/* Chat Topbar */}
-              <div className="p-4 bg-white border-b border-[#E2EAE6] flex items-center justify-between shadow-sm">
-                <div className="flex items-center gap-3 min-w-0">
-                  <button
-                    onClick={() => setMobileChatView(false)}
-                    className="lg:hidden p-1.5 rounded-lg text-slate-500 hover:text-slate-800"
-                    aria-label="Back to conversations"
-                  >
-                    <ArrowLeft className="w-5 h-5" />
-                  </button>
-
-                  <div className="relative flex-shrink-0">
-                    <img
-                      src={activeConv.participantAvatar}
-                      alt={activeConv.participantName}
-                      className="w-10 h-10 rounded-full object-cover ring-1 ring-[#063F83]/20"
-                    />
-                    <span
-                      className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-white ${
-                        isPeerOnline ? 'bg-emerald-500' : 'bg-slate-300'
-                      }`}
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-heading font-bold text-sm sm:text-base text-[#152238] truncate">
-                        {activeConv.participantName}
-                      </h3>
-                      <span className="text-[10px] font-semibold text-[#16845B] bg-[#EAF6F0] px-2 py-0.5 rounded-full">
-                        {activeConv.participantSkill}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-[#64748B] truncate flex items-center gap-1.5">
-                      <span>{activeConv.participantMajor}</span>
-                      <span>·</span>
-                      <span className={isPeerOnline ? 'text-emerald-600 font-semibold' : ''}>
-                        {activeTyping ? 'typing...' : isPeerOnline ? 'Online now' : 'Offline'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Quick Profile Link */}
-                {peerUser && (
-                  <Link
-                    to={`/peer/${peerUser.id}`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F0F5FA] text-[#063F83] text-xs font-bold hover:bg-[#DDE9F4] transition-colors flex-shrink-0"
-                  >
-                    <span>View Profile</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </Link>
-                )}
-              </div>
-
-              {/* Chat Messages Log */}
-              <div className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4">
-                {/* Security and Escrow Notice Banner */}
-                <div className="max-w-md mx-auto p-3 rounded-2xl bg-white border border-[#C5E9DC] text-center shadow-sm text-xs text-[#063F83]">
-                  <span className="font-bold flex items-center justify-center gap-1">
-                    <ShieldCheck className="w-4 h-4 text-[#16845B]" />
-                    <span>Safe Peer Chat · Real-Time Socket.IO</span>
-                  </span>
-                  <p className="text-[11px] text-[#64748B] mt-0.5">
-                    Coordinate your 30-minute lesson details. Never pay money outside of SwapSkill's credit escrow.
-                  </p>
-                </div>
-
-                {activeMessages.map((msg) => {
-                  const isMe = msg.senderId === currentUser.id;
-                  return (
-                    <div
-                      key={msg.id}
-                      className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
-                    >
-                      <div
-                        className={`max-w-xs sm:max-w-md p-3.5 rounded-2xl text-xs sm:text-sm leading-relaxed shadow-sm ${
-                          isMe
-                            ? 'bg-[#063F83] text-white rounded-br-sm'
-                            : 'bg-white text-[#152238] border border-[#E2EAE6] rounded-bl-sm'
-                        }`}
-                      >
-                        {msg.text}
-                      </div>
-                      <div className="flex items-center gap-1 mt-1 text-[10px] text-slate-400 px-1">
-                        <span>{msg.timestamp}</span>
-                        {isMe && (
-                          msg.read ? (
-                            <CheckCheck className="w-3 h-3 text-[#16845B]" />
-                          ) : (
-                            <Check className="w-3 h-3 text-slate-400" />
-                          )
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {/* Live Typing Indicator */}
-                {activeTyping && (
-                  <div className="flex items-start">
-                    <div className="bg-white border border-[#E2EAE6] px-4 py-2.5 rounded-2xl rounded-bl-sm shadow-sm flex items-center gap-1.5">
-                      <span className="text-[11px] text-[#64748B] font-medium mr-1">
-                        {activeTyping.userName.split(' ')[0]} is typing
-                      </span>
-                      <span className="w-1.5 h-1.5 bg-[#063F83]/60 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-                      <span className="w-1.5 h-1.5 bg-[#063F83]/60 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-                      <span className="w-1.5 h-1.5 bg-[#063F83]/60 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
-                    </div>
-                  </div>
-                )}
-
-                <div ref={messagesEndRef} />
-              </div>
-
-              {/* Chat Composer */}
-              <div className="p-3 sm:p-4 bg-white border-t border-[#E2EAE6]">
-                <form onSubmit={handleSendMessage} className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={messageInput}
-                    onChange={handleInputChange}
-                    placeholder={`Message ${activeConv.participantName.split(' ')[0]} (Press Enter to send)...`}
-                    className="flex-1 px-4 py-2.5 rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] text-xs sm:text-sm text-[#152238] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!messageInput.trim()}
-                    className="p-2.5 rounded-xl bg-[#063F83] text-white hover:bg-[#082B50] disabled:opacity-50 transition-colors"
-                    aria-label="Send message"
-                  >
-                    <Send className="w-4 h-4" />
-                  </button>
-                </form>
-              </div>
-            </>
+        <section aria-label="Chat" className={`min-w-0 flex-1 flex-col bg-gradient-to-br from-[#F6FAF8] to-[#EDF4F1] ${convParam ? 'flex' : 'hidden lg:flex'}`}>
+          {active && (desktop || convParam) ? (
+            <ChatThread key={active.id} conversation={active} history={messages[active.id] || emptyMessages}
+              draft={drafts[active.id] || ''} updateDraft={(text, replaceOnly) => setDrafts((previous) =>
+                replaceOnly !== undefined && previous[active.id] !== replaceOnly ? previous : { ...previous, [active.id]: text },
+              )} />
           ) : (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-[#64748B]">
-              <p>Select a conversation from the left to start chatting.</p>
+            <div className="m-auto flex flex-col items-center gap-2 p-5 text-center">
+              <span className="rounded-xl bg-[#DFEFE7] p-3 text-[#137453]"><MessageCircle aria-hidden="true" className="h-5 w-5" /></span>
+              <p className="text-sm font-bold text-[#152238]">{isDbLoading ? 'Loading conversation…' : 'Choose a conversation'}</p>
+              {convParam && <Link to="/messages" className="text-sm font-bold text-[#063F83] hover:underline">Back to conversations</Link>}
             </div>
           )}
-        </div>
+        </section>
       </div>
     </AppShell>
   );
-};
+}

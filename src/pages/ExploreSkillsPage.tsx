@@ -1,340 +1,201 @@
-import React, { useState, useMemo } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { CalendarDays, Search, SlidersHorizontal, Users } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
-import { useApp } from '../context/AppContext';
+import { OpenSessionCard } from '../components/skills/OpenSessionCard';
 import { PeerCard } from '../components/skills/PeerCard';
-import { SessionCard } from '../components/sessions/SessionCard';
+import { useApp } from '../context/AppContext';
 import { SKILL_CATEGORIES } from '../data/mockData';
-import {
-  Search,
-  Filter,
-  SlidersHorizontal,
-  X,
-  RotateCcw,
-  Sparkles,
-  BookOpen,
-  Radio,
-} from 'lucide-react';
+import { HOST_LEVELS, hostedOfferingId, isAvailableSlot } from '../lib/hostedSessions';
+import type { Session } from '../types';
 
-export const ExploreSkillsPage: React.FC = () => {
-  const { users, sessions, currentUser } = useApp();
-  const [searchParams, setSearchParams] = useSearchParams();
+const selectClass = 'w-full rounded-xl border border-[#C9DCD3] bg-white px-3 py-2.5 text-sm text-[#152238] focus:outline-none focus:ring-2 focus:ring-[#137453]';
 
-  // Search & Filters State
-  const initialCategory = searchParams.get('category') || 'All';
-  const initialSearch = searchParams.get('search') || '';
+const tabOptions = [
+  { id: 'sessions', label: 'Sessions', Icon: CalendarDays },
+  { id: 'mentors', label: 'Mentors', Icon: Users },
+] as const;
 
-  const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory);
-  const [searchQuery, setSearchQuery] = useState<string>(initialSearch);
-  const [proficiencyFilter, setProficiencyFilter] = useState<string>('All');
-  const [modeFilter, setModeFilter] = useState<string>('All');
-  const [sortBy, setSortBy] = useState<string>('recommended');
-  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+const levels = [...HOST_LEVELS, 'Expert'];
 
-  // Sync with URL params if category query changed
-  React.useEffect(() => {
-    const cat = searchParams.get('category');
-    if (cat) setSelectedCategory(cat);
-    const q = searchParams.get('search');
-    if (q) setSearchQuery(q);
-  }, [searchParams]);
+export function ExploreSkillsPage() {
+  const { users, sessions, currentUser, isDbLoading } = useApp();
+  const [params, setParams] = useSearchParams();
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const resultsRef = useRef<HTMLElement>(null);
 
-  // Client-side Filtering & Sorting
-  const filteredPeers = useMemo(() => {
-    return users.filter((user) => {
-      // Exclude current user from peer cards so they don't request themselves
-      if (user.id === currentUser.id) return false;
+  const view = params.get('view') === 'mentors' ? 'mentors' : 'sessions';
+  const search = params.get('search') || '';
+  const query = search.trim().toLowerCase();
+  const category = params.get('category') || '';
+  const level = params.get('level') || '';
+  const format = params.get('format') || '';
+  const sort = params.get('sort') || '';
+  const publishedId = params.get('published');
 
-      // 1. Category Filter
-      if (selectedCategory !== 'All') {
-        const matchesCategory = user.skillsTeaching.some(
-          (st) => st.category.toLowerCase() === selectedCategory.toLowerCase()
-        );
-        if (!matchesCategory) return false;
-      }
+  const advancedCount = [level, format, view === 'mentors' && sort].filter(Boolean).length;
+  const hasFilters = Boolean(query || category || advancedCount);
+  const matchesText = (...values: (string | undefined)[]) =>
+    !query || values.some((value) => value?.toLowerCase().includes(query));
+  const matchesCategory = (value: string) => !category || value.toLowerCase() === category.toLowerCase();
+  const matchesFormat = (value: string) => !format || value === format || value === 'Both';
+  const matchesSession = (session: Session) =>
+    matchesCategory(session.skillCategory) &&
+    (!level || session.skillLevel === level) &&
+    matchesFormat(session.meetingMode) &&
+    matchesText(session.title, session.skillName, session.teacherName, session.description, session.learningGoal, ...(session.topics || []));
 
-      // 2. Search Query Filter (name, major, skills taught, skills wanted)
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase().trim();
-        const matchesName = user.name.toLowerCase().includes(query);
-        const matchesMajor = user.major.toLowerCase().includes(query);
-        const matchesTeach = user.skillsTeaching.some(
-          (st) =>
-            st.skillName.toLowerCase().includes(query) ||
-            st.description.toLowerCase().includes(query)
-        );
-        const matchesLearn = user.skillsLearning.some((sl) =>
-          sl.skillName.toLowerCase().includes(query)
-        );
-        if (!matchesName && !matchesMajor && !matchesTeach && !matchesLearn) {
-          return false;
-        }
-      }
+  const byOffering = new Map<string, { session: Session; slotCount: number }>();
+  const mentorSlots = new Map<string, Session[]>();
+  const available = sessions.filter((session) => isAvailableSlot(session))
+    .sort((a, b) => (a.startsAt || '').localeCompare(b.startsAt || ''));
+  for (const session of available) {
+    if (!matchesSession(session)) continue;
+    const id = hostedOfferingId(session);
+    const listing = byOffering.get(id);
+    if (listing) listing.slotCount += 1;
+    else byOffering.set(id, { session, slotCount: 1 });
 
-      // 3. Proficiency Filter
-      if (proficiencyFilter !== 'All') {
-        const matchesProf = user.skillsTeaching.some(
-          (st) => st.proficiency === proficiencyFilter
-        );
-        if (!matchesProf) return false;
-      }
+    const hosted = mentorSlots.get(session.teacherId);
+    if (hosted) hosted.push(session);
+    else mentorSlots.set(session.teacherId, [session]);
+  }
 
-      // 4. Mode Filter (Online / On-Campus / Both)
-      if (modeFilter !== 'All') {
-        const matchesMode = user.availability.some(
-          (a) => a.mode === modeFilter || a.mode === 'Both'
-        );
-        if (!matchesMode) return false;
-      }
+  const listings = [...byOffering.entries()].sort(([a], [b]) => Number(b === publishedId) - Number(a === publishedId));
+  const mentors = users.flatMap((peer) => {
+    if (peer.id === currentUser.id) return [];
+    const identityMatches = matchesText(peer.name, peer.major, peer.university);
+    const canTeachInFormat = !format || peer.availability.some((slot) => matchesFormat(slot.mode));
+    const teaching = canTeachInFormat ? peer.skillsTeaching.filter((skill) =>
+      matchesCategory(skill.category) && (!level || skill.proficiency === level) &&
+      (identityMatches || matchesText(skill.skillName, skill.description)),
+    ) : [];
+    const hosted = mentorSlots.get(peer.id) || [];
+    const skills = [...new Set([...teaching.map((skill) => skill.skillName), ...hosted.map((slot) => slot.skillName)])];
+    return skills.length ? [{ peer, skills, taught: peer.skillsTeaching.reduce((sum, skill) => sum + skill.sessionCount, 0) }] : [];
+  }).sort((a, b) => {
+    if (sort === 'rating') return b.peer.rating - a.peer.rating || b.peer.reviewCount - a.peer.reviewCount;
+    if (sort === 'taught') return b.taught - a.taught;
+    return 0;
+  });
 
-      return true;
-    }).sort((a, b) => {
-      if (sortBy === 'rating') {
-        return b.rating - a.rating;
-      }
-      if (sortBy === 'reviews') {
-        return b.reviewCount - a.reviewCount;
-      }
-      return 0; // default recommended
-    });
-  }, [users, currentUser.id, selectedCategory, searchQuery, proficiencyFilter, modeFilter, sortBy]);
+  const publishedVisible = Boolean(publishedId && view === 'sessions' && byOffering.has(publishedId));
+  useEffect(() => {
+    if (!publishedVisible) return;
+    const frame = requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ block: 'start' }));
+    return () => cancelAnimationFrame(frame);
+  }, [publishedId, publishedVisible]);
 
-  // Open hosted sessions matching filters
-  const openHostedSessions = useMemo(() => {
-    return sessions.filter((s) => {
-      if (s.status !== 'open') return false;
-      if (
-        selectedCategory !== 'All' &&
-        s.skillCategory.toLowerCase() !== selectedCategory.toLowerCase()
-      ) {
-        return false;
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matches =
-          s.skillName.toLowerCase().includes(q) ||
-          s.teacherName.toLowerCase().includes(q) ||
-          (s.learningGoal && s.learningGoal.toLowerCase().includes(q));
-        if (!matches) return false;
-      }
-      if (modeFilter !== 'All' && s.meetingMode !== modeFilter && s.meetingMode !== 'Both') {
-        return false;
-      }
-      return true;
-    });
-  }, [sessions, selectedCategory, searchQuery, modeFilter]);
-
-  const clearAllFilters = () => {
-    setSelectedCategory('All');
-    setSearchQuery('');
-    setProficiencyFilter('All');
-    setModeFilter('All');
-    setSortBy('recommended');
-    setSearchParams({});
+  const change = (key: string, value: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    next.delete('published');
+    setParams(next, { replace: key !== 'view' });
   };
 
-  const hasActiveFilters =
-    selectedCategory !== 'All' ||
-    searchQuery !== '' ||
-    proficiencyFilter !== 'All' ||
-    modeFilter !== 'All';
+  const reset = () => setParams(view === 'mentors' ? { view } : {}, { replace: true });
+  const count = view === 'sessions' ? listings.length : mentors.length;
+  const loading = isDbLoading && count === 0;
 
   return (
-    <AppShell pageTitle="Explore Skills">
+    <AppShell pageTitle="Explore Skills" showSkillSearch={false}>
       <div className="space-y-6">
-        {/* Top Header & Search Area */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-[#E2EAE6] shadow-card">
-          <div className="max-w-3xl">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold text-[#063F83] bg-[#EAF6F0] border border-[#C5E9DC] mb-3">
-              <BookOpen className="w-3.5 h-3.5 text-[#16845B]" />
-              <span>Peer Mentorship Directory</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#152238] tracking-tight">
-              Discover Your Next Skill
-            </h1>
-            <p className="mt-1 text-sm text-[#64748B]">
-              Join open hosted sessions or connect 1-on-1 with talented students across technical, design, and creative disciplines.
-            </p>
-          </div>
+        <section className="relative overflow-hidden rounded-3xl border border-[#D5E6DE] bg-gradient-to-br from-[#E9F4EE] via-[#F3F8F5] to-[#EDF4FA] px-5 py-6 sm:px-8 sm:py-8">
+          <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-40 hidden h-[27rem] w-[27rem] rounded-full border-[28px] border-[#BBDAC9]/45 ring-[2.5rem] ring-[#DEEBF3]/60 md:block" />
+          <div className="relative">
+            <h1 className="font-heading text-3xl font-extrabold tracking-tight text-[#152238] sm:text-4xl">Explore Skills</h1>
+            <p className="mt-2 text-sm text-[#435970] sm:text-base">Find a session or a student mentor.</p>
 
-          {/* Large Search Field */}
-          <div className="mt-6 flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1">
-              <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-slate-400">
-                <Search className="w-5 h-5" />
+            <div className="mt-5 grid grid-cols-[minmax(0,1fr)_auto] gap-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_auto]">
+              <div className="relative col-span-2 sm:col-span-1">
+                <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#137453]" />
+                <input type="search" aria-label="Search skills and mentors" placeholder="Search a skill or mentor"
+                  value={search} onChange={(event) => change('search', event.target.value)}
+                  className="w-full rounded-xl border border-[#C9DCD3] bg-white py-2.5 pl-10 pr-3 text-sm text-[#152238] placeholder:text-[#66788A] focus:outline-none focus:ring-2 focus:ring-[#137453]" />
               </div>
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search by skill (e.g. Java, Figma, Python, Video, Spanish) or student name..."
-                className="w-full pl-11 pr-4 py-3 rounded-2xl border border-[#E2EAE6] bg-[#F7FAF8] text-sm text-[#152238] placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83] transition-all"
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery('')}
-                  className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600"
-                >
-                  <X className="w-4 h-4" />
+              <select aria-label="Category" className={selectClass} value={category} onChange={(event) => change('category', event.target.value)}>
+                <option value="">All categories</option>
+                {SKILL_CATEGORIES.map((item) => <option key={item.id}>{item.name}</option>)}
+              </select>
+              <button type="button" aria-expanded={filtersOpen} aria-controls="explore-filters" onClick={() => setFiltersOpen(!filtersOpen)}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#C9DCD3] bg-white px-3.5 text-sm font-bold text-[#152238] hover:bg-[#F7FAF8]">
+                <SlidersHorizontal aria-hidden="true" className="h-4 w-4 text-[#137453]" />
+                Filters{advancedCount > 0 && <span className="rounded-full bg-[#E4F1EA] px-1.5 text-xs text-[#0C5B41]">{advancedCount}</span>}
+              </button>
+            </div>
+
+            <div id="explore-filters" hidden={!filtersOpen} className="mt-3 rounded-xl border border-[#D5E6DE] bg-white/75 p-3">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <label className="space-y-1 text-xs font-semibold text-[#28445D]">
+                  <span>Level</span>
+                  <select className={selectClass} value={level} onChange={(event) => change('level', event.target.value)}>
+                    <option value="">All levels</option>
+                    {levels.map((option) => <option key={option}>{option}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-1 text-xs font-semibold text-[#28445D]">
+                  <span>Meeting format</span>
+                  <select className={selectClass} value={format} onChange={(event) => change('format', event.target.value)}>
+                    <option value="">Any format</option>
+                    <option value="Online">Online</option>
+                    <option value="On-Campus">On campus</option>
+                  </select>
+                </label>
+                {view === 'mentors' && <label className="space-y-1 text-xs font-semibold text-[#28445D]">
+                  <span>Sort mentors by</span>
+                  <select className={selectClass} value={sort} onChange={(event) => change('sort', event.target.value)}>
+                    <option value="">Recommended</option>
+                    <option value="rating">Highest rated</option>
+                    <option value="taught">Most sessions taught</option>
+                  </select>
+                </label>}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section ref={resultsRef} aria-label={view === 'sessions' ? 'Open sessions' : 'Mentors'} className="scroll-mt-20 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCE9E3]">
+            <div role="group" aria-label="Explore results" className="flex gap-4 sm:gap-6">
+              {tabOptions.map(({ id, label, Icon }) => (
+                <button key={id} type="button" aria-pressed={view === id}
+                  onClick={() => change('view', id === 'sessions' ? '' : id)}
+                  className={`inline-flex items-center gap-2 border-b-2 px-1 pb-3 text-sm font-bold transition-colors ${
+                    view === id ? 'border-[#137453] text-[#0C5B41]' : 'border-transparent text-[#51647B] hover:text-[#152238]'
+                  }`}>
+                  <Icon aria-hidden="true" className="h-4 w-4" />{label}
                 </button>
-              )}
-            </div>
-
-            <button
-              onClick={() => setMobileFiltersOpen(true)}
-              className="sm:hidden flex items-center justify-center gap-2 px-4 py-3 rounded-2xl bg-[#EAF6F0] border border-[#C5E9DC] text-xs font-bold text-[#063F83]"
-            >
-              <SlidersHorizontal className="w-4 h-4" />
-              <span>Filters & Sort</span>
-            </button>
-          </div>
-
-          {/* Category Chips (Horizontally Scrollable) */}
-          <div className="mt-5 flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-            <button
-              onClick={() => {
-                setSelectedCategory('All');
-                setSearchParams({});
-              }}
-              className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-                selectedCategory === 'All'
-                  ? 'bg-[#063F83] text-white shadow-sm'
-                  : 'bg-[#F7FAF8] text-[#152238] border border-[#E2EAE6] hover:bg-slate-100'
-              }`}
-            >
-              All Categories
-            </button>
-            {SKILL_CATEGORIES.map((cat) => (
-              <button
-                key={cat.id}
-                onClick={() => {
-                  setSelectedCategory(cat.name);
-                  setSearchParams({ category: cat.name });
-                }}
-                className={`px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
-                  selectedCategory === cat.name
-                    ? 'bg-[#063F83] text-white shadow-sm font-bold'
-                    : 'bg-[#F7FAF8] text-[#152238] border border-[#E2EAE6] hover:bg-slate-100'
-                }`}
-              >
-                {cat.name}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Desktop Filter & Sorting Bar */}
-        <div className="hidden sm:flex items-center justify-between gap-4 p-4 rounded-2xl bg-white border border-[#E2EAE6] shadow-sm text-xs">
-          <div className="flex items-center gap-4 flex-wrap">
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-[#152238]">Proficiency:</span>
-              <select
-                value={proficiencyFilter}
-                onChange={(e) => setProficiencyFilter(e.target.value)}
-                className="py-1.5 px-3 rounded-lg border border-[#E2EAE6] bg-[#F7FAF8] font-medium text-[#152238] focus:outline-none focus:ring-1 focus:ring-[#063F83]"
-              >
-                <option value="All">Any Level</option>
-                <option value="Beginner">Beginner</option>
-                <option value="Intermediate">Intermediate</option>
-                <option value="Advanced">Advanced</option>
-                <option value="Expert">Expert</option>
-              </select>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-[#152238]">Mode:</span>
-              <select
-                value={modeFilter}
-                onChange={(e) => setModeFilter(e.target.value)}
-                className="py-1.5 px-3 rounded-lg border border-[#E2EAE6] bg-[#F7FAF8] font-medium text-[#152238] focus:outline-none focus:ring-1 focus:ring-[#063F83]"
-              >
-                <option value="All">Online & On-Campus</option>
-                <option value="Online">Online Video Only</option>
-                <option value="On-Campus">On-Campus Only</option>
-              </select>
-            </div>
-
-            {hasActiveFilters && (
-              <button
-                onClick={clearAllFilters}
-                className="inline-flex items-center gap-1 text-[#063F83] font-bold hover:underline"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset Filters</span>
-              </button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-[#64748B]">Sort by:</span>
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
-              className="py-1.5 px-3 rounded-lg border border-[#E2EAE6] bg-[#F7FAF8] font-semibold text-[#152238] focus:outline-none focus:ring-1 focus:ring-[#063F83]"
-            >
-              <option value="recommended">Recommended Matches</option>
-              <option value="rating">Highest Rated</option>
-              <option value="reviews">Most Sessions Taught</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Live Open Sessions Hosted by Students */}
-        {openHostedSessions.length > 0 && (
-          <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#EAF6F0] text-[#16845B] border border-[#C5E9DC]">
-                  <Radio className="w-3.5 h-3.5" />
-                  <span>Live Open Sessions ({openHostedSessions.length})</span>
-                </span>
-                <span className="text-xs text-[#64748B]">
-                  Ready-to-join 30m sessions hosted by students
-                </span>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {openHostedSessions.map((session) => (
-                <SessionCard key={session.id} session={session} />
               ))}
             </div>
-          </div>
-        )}
-
-        {/* Results Count & Grid */}
-        <div>
-          <div className="flex items-center justify-between mb-4">
-            <span className="text-xs font-semibold text-[#64748B]">
-              Showing <span className="font-bold text-[#152238]">{filteredPeers.length}</span> student mentors
-            </span>
+            {hasFilters && <button type="button" onClick={reset} className="pb-3 text-xs font-bold text-[#063F83] hover:underline">Clear filters</button>}
           </div>
 
-          {filteredPeers.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredPeers.map((peer) => (
-                <PeerCard key={peer.id} peer={peer} />
+          {loading ? (
+            <p role="status" className="py-6 text-sm text-[#51647B]">Loading {view}…</p>
+          ) : count === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[#C8DAD1] bg-white/70 p-8 text-center">
+              <Search aria-hidden="true" className="mx-auto mb-3 h-5 w-5 text-[#137453]" />
+              <h2 className="font-heading text-base font-extrabold text-[#152238]">
+                {view === 'sessions' ? 'No open sessions found' : 'No mentors found'}
+              </h2>
+              {view === 'sessions' && mentors.length > 0 && (
+                <button type="button" onClick={() => change('view', 'mentors')} className="mt-3 text-sm font-bold text-[#063F83] hover:underline">See mentors</button>
+              )}
+            </div>
+          ) : view === 'sessions' ? (
+            <div className="grid gap-4 md:grid-cols-2">
+              {listings.map(([id, { session, slotCount }]) => (
+                <OpenSessionCard key={id} session={session} slotCount={slotCount} owned={session.teacherId === currentUser.id} />
               ))}
             </div>
           ) : (
-            <div className="bg-white rounded-3xl p-12 border border-[#E2EAE6] text-center shadow-sm">
-              <Search className="w-12 h-12 text-slate-300 mx-auto mb-4" />
-              <h3 className="font-heading font-bold text-lg text-[#152238]">
-                No student mentors found matching criteria
-              </h3>
-              <p className="text-xs text-[#64748B] max-w-sm mx-auto mt-1 mb-6">
-                Try clearing your search keyword or relaxing category and proficiency filters.
-              </p>
-              <button
-                onClick={clearAllFilters}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs text-white bg-[#063F83] hover:bg-[#082B50] shadow-sm transition-all"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>Reset All Filters</span>
-              </button>
+            <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
+              {mentors.map(({ peer, skills }) => <PeerCard key={peer.id} peer={peer} skills={skills} />)}
             </div>
           )}
-        </div>
+        </section>
       </div>
     </AppShell>
   );
-};
+}

@@ -1,427 +1,190 @@
-import React, { useState, useEffect } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
+import { Coins, Plus, Video, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { SKILL_CATEGORIES } from '../../data/mockData';
-import { ProficiencyLevel } from '../../types';
-import {
-  X,
-  Calendar,
-  Clock,
-  Coins,
-  Video,
-  MapPin,
-  Sparkles,
-  GraduationCap,
-  CheckCircle2,
-} from 'lucide-react';
+import { SESSION_DURATIONS, sessionCreditCost, sessionDateInput, sessionStart, type SessionDuration } from '../../lib/credits';
+import { HOST_LEVELS, meetLink, type HostLevel } from '../../lib/hostedSessions';
 
 interface HostSessionDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess?: () => void;
 }
 
-const TIME_SLOTS = [
-  '10:00 AM - 10:30 AM',
-  '12:00 PM - 12:30 PM',
-  '2:00 PM - 2:30 PM',
-  '4:00 PM - 4:30 PM',
-  '6:00 PM - 6:30 PM',
-  '8:00 PM - 8:30 PM',
-];
+const fieldClass = 'mt-1 block w-full rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] px-3 py-2.5 text-sm font-normal text-[#152238] focus:outline-none focus:ring-2 focus:ring-[#063F83]';
 
-const getTomorrowISO = () => {
-  const d = new Date();
-  d.setDate(d.getDate() + 1);
-  return d.toISOString().split('T')[0];
-};
+export function HostSessionDialog({ isOpen, ...props }: HostSessionDialogProps) {
+  return isOpen ? <HostSessionForm {...props} /> : null;
+}
 
-const formatReadableDate = (isoDate: string) => {
-  if (!isoDate) return 'Tomorrow';
-  const parsed = new Date(`${isoDate}T12:00:00`);
-  if (Number.isNaN(parsed.getTime())) return isoDate;
-  return parsed.toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-  });
-};
-
-export const HostSessionDialog: React.FC<HostSessionDialogProps> = ({
-  isOpen,
-  onClose,
-  onSuccess,
-}) => {
+function HostSessionForm({ onClose }: Omit<HostSessionDialogProps, 'isOpen'>) {
   const { currentUser, hostSession } = useApp();
-
-  const defaultSkill = currentUser.skillsTeaching[0];
-  const [skillName, setSkillName] = useState(defaultSkill?.skillName || '');
-  const [skillCategory, setSkillCategory] = useState(
-    defaultSkill?.category || SKILL_CATEGORIES[0].name
-  );
-  const [proficiency, setProficiency] = useState<ProficiencyLevel>(
-    defaultSkill?.proficiency || 'Intermediate'
-  );
-  const [dateInput, setDateInput] = useState(getTomorrowISO);
-  const [timeSlot, setTimeSlot] = useState('4:00 PM - 4:30 PM');
-  const [meetingMode, setMeetingMode] = useState<'Online' | 'On-Campus'>('Online');
+  const navigate = useNavigate();
+  const [skillName, setSkillName] = useState(currentUser.skillsTeaching[0]?.skillName || '');
+  const [skillCategory, setSkillCategory] = useState(currentUser.skillsTeaching[0]?.category || SKILL_CATEGORIES[0].name);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [topics, setTopics] = useState('');
+  const [skillLevel, setSkillLevel] = useState<HostLevel>('Beginner');
+  const [durationMinutes, setDurationMinutes] = useState<SessionDuration>(30);
+  const [slots, setSlots] = useState(() => [{ id: 0, date: sessionDateInput(1), time: '16:00' }]);
+  const [nextSlotId, setNextSlotId] = useState(1);
   const [meetingLocationOrLink, setMeetingLocationOrLink] = useState('');
-  const [learningGoal, setLearningGoal] = useState('');
   const [addToProfileSkills, setAddToProfileSkills] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const newSkill = !currentUser.skillsTeaching.some((skill) => skill.skillName.toLowerCase() === skillName.trim().toLowerCase());
 
   useEffect(() => {
-    if (isOpen) {
-      const firstSkill = currentUser.skillsTeaching[0];
-      if (!skillName && firstSkill) {
-        setSkillName(firstSkill.skillName);
-        setSkillCategory(firstSkill.category);
-        setProficiency(firstSkill.proficiency);
-      }
-      setError('');
-    }
-  }, [isOpen, currentUser.skillsTeaching]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
+    const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [isOpen]);
+    return () => { document.body.style.overflow = prev; };
+  }, []);
 
-  if (!isOpen) return null;
-
-  const isExistingProfileSkill = currentUser.skillsTeaching.some(
-    (s) => s.skillName.trim().toLowerCase() === skillName.trim().toLowerCase()
-  );
-
-  const handleSelectPresetSkill = (presetName: string, category: string, level: ProficiencyLevel) => {
-    setSkillName(presetName);
-    setSkillCategory(category);
-    setProficiency(level);
+  const addSlot = () => {
+    setSlots((prev) => [...prev, { id: nextSlotId, date: '', time: '' }]);
+    setNextSlotId(nextSlotId + 1);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const updateSlot = (id: number, field: 'date' | 'time', value: string) => {
+    setSlots((prev) => prev.map((slot) => slot.id === id ? { ...slot, [field]: value } : slot));
+  };
+
+  const publish = async (event: FormEvent) => {
+    event.preventDefault();
+    if (submitting) return;
     setError('');
+    const link = meetLink(meetingLocationOrLink);
+    const times = slots.map(({ date, time }) => sessionStart(date, time));
+    if (!link) return setError('Paste the meeting link you created in Google Meet.');
+    if (times.some((time) => !(time.getTime() > Date.now()))) return setError('Choose a future date and start time for every slot.');
 
-    if (!skillName.trim()) {
-      setError('Please enter or select the skill you want to teach.');
-      return;
-    }
-
-    setIsSubmitting(true);
+    setSubmitting(true);
     try {
-      await hostSession({
-        skillName: skillName.trim(),
+      const offeringId = await hostSession({
+        skillName,
         skillCategory,
-        scheduledDate: formatReadableDate(dateInput),
-        scheduledTime: timeSlot,
-        meetingMode,
-        meetingLocationOrLink: meetingLocationOrLink.trim(),
-        learningGoal: learningGoal.trim(),
-        proficiency,
-        addToProfileSkills: !isExistingProfileSkill && addToProfileSkills,
+        title,
+        description,
+        topics: topics.split(/[,\n]+/).map((topic) => topic.trim()).filter(Boolean),
+        skillLevel,
+        durationMinutes,
+        startsAt: times.map((time) => time.toISOString()),
+        meetingLocationOrLink: link,
+        addToProfileSkills: newSkill && addToProfileSkills,
       });
-
-      setLearningGoal('');
-      setMeetingLocationOrLink('');
-      onSuccess?.();
-      onClose();
-    } catch {
-      setError('Could not publish session right now. Please try again.');
+      navigate(offeringId ? `/explore?published=${encodeURIComponent(offeringId)}` : '/explore', { replace: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not publish the session.');
     } finally {
-      setIsSubmitting(false);
+      setSubmitting(false);
     }
   };
 
   return createPortal(
-    <div
-      data-lenis-prevent
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in"
-    >
-      <div
-        data-lenis-prevent
-        className="bg-white rounded-3xl max-w-lg w-full shadow-elevated border border-[#E2EAE6] relative max-h-[90vh] flex flex-col overflow-hidden"
-      >
-        <button
-          type="button"
-          onClick={onClose}
-          className="absolute top-5 right-5 z-10 p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
-          aria-label="Close dialog"
-        >
-          <X className="w-5 h-5" />
-        </button>
-
-        {/* Pinned Header */}
-        <div className="flex items-center gap-3.5 px-6 sm:px-8 pt-6 pb-5 border-b border-[#E2EAE6] flex-shrink-0">
-          <div className="w-12 h-12 rounded-2xl bg-[#EAF6F0] border border-[#C5E9DC] flex items-center justify-center text-[#16845B] flex-shrink-0">
-            <GraduationCap className="w-6 h-6" />
-          </div>
-          <div className="min-w-0 pr-8">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#16845B] bg-[#EAF6F0] px-2.5 py-0.5 rounded-full inline-block">
-              Host a 30m Skill Session
-            </span>
-            <h3 className="font-heading font-extrabold text-lg text-[#152238] mt-0.5">
-              Teach Another Student & Earn 1 Credit
-            </h3>
-            <p className="text-xs text-[#64748B]">
-              Publish an open session slot so campus peers looking to learn can join right away.
-            </p>
-          </div>
+    <div data-lenis-prevent className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+      onClick={(event) => { if (!submitting && event.target === event.currentTarget) onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-labelledby="host-session-title"
+        className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-[#E2EAE6] bg-white shadow-elevated">
+        <div className="flex items-center justify-between border-b border-[#E2EAE6] px-6 py-4">
+          <h2 id="host-session-title" className="font-heading text-xl font-extrabold text-[#152238]">Create session</h2>
+          <button type="button" aria-label="Close" disabled={submitting} onClick={onClose} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100">
+            <X className="h-5 w-5" />
+          </button>
         </div>
-
-        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
-          <div
-            data-lenis-prevent
-            className="flex-1 overflow-y-auto overscroll-contain px-6 sm:px-8 py-5 space-y-4"
-          >
-          {error && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
-              {error}
-            </div>
-          )}
-
-          {/* Quick Pick from User's Existing Skills */}
-          {currentUser.skillsTeaching.length > 0 && (
-            <div>
-              <label className="block text-[11px] font-semibold text-[#64748B] uppercase tracking-wider mb-1.5">
-                Quick-Pick From Your Skills
-              </label>
-              <div className="flex flex-wrap gap-1.5">
-                {currentUser.skillsTeaching.map((st) => {
-                  const selected = st.skillName.toLowerCase() === skillName.trim().toLowerCase();
-                  return (
-                    <button
-                      key={st.id}
-                      type="button"
-                      onClick={() => handleSelectPresetSkill(st.skillName, st.category, st.proficiency)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
-                        selected
-                          ? 'bg-[#063F83] text-white border-[#063F83] shadow-sm'
-                          : 'bg-[#F7FAF8] text-[#152238] border-[#E2EAE6] hover:border-[#063F83]/40'
-                      }`}
-                    >
-                      {st.skillName}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Skill Title & Category */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-[#152238] uppercase tracking-wider mb-1.5">
-                Skill / Session Topic
-              </label>
-              <input
-                type="text"
-                value={skillName}
-                onChange={(e) => setSkillName(e.target.value)}
-                placeholder="e.g. React Hooks, Python Pandas, Figma Prototyping"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] text-sm text-[#152238] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#152238] uppercase tracking-wider mb-1.5">
-                Category
-              </label>
-              <select
-                value={skillCategory}
-                onChange={(e) => setSkillCategory(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] text-sm text-[#152238] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-              >
-                {SKILL_CATEGORIES.map((c) => (
-                  <option key={c.id} value={c.name}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#152238] uppercase tracking-wider mb-1.5">
-                Your Level
-              </label>
-              <select
-                value={proficiency}
-                onChange={(e) => setProficiency(e.target.value as ProficiencyLevel)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] text-sm text-[#152238] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-              >
-                <option value="Beginner">Beginner</option>
-                <option value="Intermediate">Intermediate</option>
-                <option value="Advanced">Advanced</option>
-                <option value="Expert">Expert</option>
-              </select>
-            </div>
-          </div>
-
-          {skillName.trim() && !isExistingProfileSkill && (
-            <label className="flex items-center gap-2 text-xs text-[#063F83] bg-[#F0F5FA] px-3 py-2 rounded-xl border border-[#DDE9F4] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={addToProfileSkills}
-                onChange={(e) => setAddToProfileSkills(e.target.checked)}
-                className="rounded border-[#063F83] text-[#063F83] focus:ring-[#063F83]"
-              />
-              <span className="font-medium">Also add &ldquo;{skillName.trim()}&rdquo; to my public teaching skills</span>
+        <form onSubmit={publish} className="flex min-h-0 flex-col">
+          <div data-lenis-prevent className="space-y-4 overflow-y-auto overscroll-contain px-6 py-5 text-xs font-semibold text-[#152238]">
+            <label className="block">
+              Skill you’ll teach
+              <input className={fieldClass} placeholder="React Development" list="host-profile-skills" required value={skillName}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setSkillName(value);
+                  const skill = currentUser.skillsTeaching.find((item) => item.skillName === value);
+                  if (skill) setSkillCategory(skill.category);
+                }} />
+              <datalist id="host-profile-skills">
+                {currentUser.skillsTeaching.map((skill) => <option key={skill.id} value={skill.skillName} />)}
+              </datalist>
             </label>
-          )}
-
-          {/* Date & Time Slot */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-[#152238] uppercase tracking-wider mb-1.5">
-                <span className="inline-flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5 text-[#063F83]" />
-                  Session Date
-                </span>
-              </label>
-              <input
-                type="date"
-                value={dateInput}
-                min={new Date().toISOString().split('T')[0]}
-                onChange={(e) => setDateInput(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] text-sm text-[#152238] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#152238] uppercase tracking-wider mb-1.5">
-                <span className="inline-flex items-center gap-1">
-                  <Clock className="w-3.5 h-3.5 text-[#063F83]" />
-                  30-Min Time Slot
-                </span>
-              </label>
-              <select
-                value={timeSlot}
-                onChange={(e) => setTimeSlot(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] text-sm text-[#152238] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-              >
-                {TIME_SLOTS.map((slot) => (
-                  <option key={slot} value={slot}>
-                    {slot}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Format Toggle */}
-          <div>
-            <label className="block text-xs font-semibold text-[#152238] uppercase tracking-wider mb-1.5">
-              Meeting Format
+            <label className="block">
+              Session title
+              <input className={fieldClass} placeholder="Build your first React app" required maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} />
             </label>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setMeetingMode('Online')}
-                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold border transition-all ${
-                  meetingMode === 'Online'
-                    ? 'bg-[#063F83] text-white border-[#063F83] shadow-sm'
-                    : 'bg-[#F7FAF8] text-[#152238] border-[#E2EAE6] hover:bg-white'
-                }`}
-              >
-                <Video className="w-4 h-4" />
-                <span>Online Video</span>
+            <label className="block">
+              Description
+              <textarea className={fieldClass} rows={2} required maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} />
+            </label>
+            <label className="block">
+              Topics covered
+              <textarea className={fieldClass} rows={2} required maxLength={1200} placeholder="Components, props, state" value={topics} onChange={(event) => setTopics(event.target.value)} />
+            </label>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label>Category
+                <select className={fieldClass} value={skillCategory} onChange={(event) => setSkillCategory(event.target.value)}>
+                  {SKILL_CATEGORIES.map((category) => <option key={category.id} value={category.name}>{category.name}</option>)}
+                </select>
+              </label>
+              <label>Skill level
+                <select className={fieldClass} value={skillLevel} onChange={(event) => setSkillLevel(event.target.value as HostLevel)}>
+                  {HOST_LEVELS.map((level) => <option key={level}>{level}</option>)}
+                </select>
+              </label>
+              <label>Duration
+                <select className={fieldClass} value={durationMinutes} onChange={(event) => setDurationMinutes(Number(event.target.value) as SessionDuration)}>
+                  {SESSION_DURATIONS.map((duration) => <option key={duration} value={duration}>{duration} minutes</option>)}
+                </select>
+              </label>
+            </div>
+
+            <fieldset className="space-y-2 rounded-xl border border-[#E2EAE6] p-3">
+              <legend className="px-1">Available time slots</legend>
+              <p className="font-normal text-slate-500">Enter times in your local time zone.</p>
+              {slots.map((slot, index) => (
+                <div key={slot.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2">
+                  <label>Date <span className="sr-only">for slot {index + 1}</span>
+                    <input type="date" className={fieldClass} min={sessionDateInput()} required value={slot.date} onChange={(event) => updateSlot(slot.id, 'date', event.target.value)} />
+                  </label>
+                  <label>Start time <span className="sr-only">for slot {index + 1}</span>
+                    <input type="time" className={fieldClass} required value={slot.time} onChange={(event) => updateSlot(slot.id, 'time', event.target.value)} />
+                  </label>
+                  {slots.length > 1 && <button type="button" aria-label={`Remove slot ${index + 1}`} className="rounded-lg p-2.5 text-slate-500 hover:bg-rose-50"
+                    onClick={() => setSlots((prev) => prev.filter((item) => item.id !== slot.id))}><X className="h-4 w-4" /></button>}
+                </div>
+              ))}
+              <button type="button" disabled={slots.length >= 12} onClick={addSlot} className="inline-flex items-center gap-1 rounded-lg py-2 font-bold text-[#063F83] hover:underline disabled:opacity-50">
+                <Plus className="h-4 w-4" /> Add a time slot
               </button>
-              <button
-                type="button"
-                onClick={() => setMeetingMode('On-Campus')}
-                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold border transition-all ${
-                  meetingMode === 'On-Campus'
-                    ? 'bg-[#063F83] text-white border-[#063F83] shadow-sm'
-                    : 'bg-[#F7FAF8] text-[#152238] border-[#E2EAE6] hover:bg-white'
-                }`}
-              >
-                <MapPin className="w-4 h-4" />
-                <span>On-Campus</span>
-              </button>
-            </div>
-          </div>
+            </fieldset>
 
-          {/* Optional Link or Campus Room */}
-          <div>
-            <label className="block text-xs font-semibold text-[#152238] uppercase tracking-wider mb-1.5">
-              {meetingMode === 'Online'
-                ? 'Meeting Link (optional)'
-                : 'Campus Meeting Location'}
-            </label>
-            <input
-              type="text"
-              value={meetingLocationOrLink}
-              onChange={(e) => setMeetingLocationOrLink(e.target.value)}
-              placeholder={
-                meetingMode === 'Online'
-                  ? 'Leave blank to auto-generate a Google Meet link'
-                  : 'e.g. Main Library Study Room 2B or Student Union'
-              }
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] text-sm text-[#152238] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-            />
-          </div>
-
-          {/* What Students Will Learn */}
-          <div>
-            <label className="block text-xs font-semibold text-[#152238] uppercase tracking-wider mb-1.5">
-              What You&apos;ll Cover (Session Overview)
-            </label>
-            <textarea
-              rows={2}
-              value={learningGoal}
-              onChange={(e) => setLearningGoal(e.target.value)}
-              placeholder="Briefly describe what students will learn or practice in this 30-minute session..."
-              className="w-full px-3.5 py-2 rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] text-sm text-[#152238] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-            />
-          </div>
-
-          {/* Credit Reward Notice */}
-          <div className="p-3.5 rounded-2xl bg-[#EAF6F0] border border-[#C5E9DC] flex items-start gap-3">
-            <Coins className="w-5 h-5 text-[#16845B] flex-shrink-0 mt-0.5" />
-            <div className="text-xs text-[#063F83]">
-              <div className="font-bold flex items-center gap-1">
-                <span>Earn +1 Credit Upon Completion</span>
-                <CheckCircle2 className="w-3.5 h-3.5 text-[#16845B]" />
-              </div>
-              <p className="text-[#64748B] text-[11px] mt-0.5 leading-relaxed">
-                When a student joins your hosted session, 1 credit is held in escrow and released straight to your wallet after both of you confirm completion.
+            <div className="rounded-xl border border-[#E2EAE6] p-3">
+              <p className="flex items-center gap-2"><Video className="h-4 w-4 text-[#16845B]" /> Meeting method: Google Meet</p>
+              <label className="mt-3 block">
+                Google Meet link
+                <input type="url" className={fieldClass} placeholder="https://meet.google.com/abc-defg-hij" required value={meetingLocationOrLink} onChange={(event) => setMeetingLocationOrLink(event.target.value)} />
+              </label>
+              <p className="mt-2 font-normal text-slate-600">
+                <a href="https://meet.google.com/" target="_blank" rel="noreferrer" className="font-bold text-[#063F83] underline">Open Google Meet</a> to create your link. The learner gets it after you accept the request.
               </p>
             </div>
+            {newSkill && skillName.trim() && <label className="flex items-center gap-2">
+              <input type="checkbox" checked={addToProfileSkills} onChange={(event) => setAddToProfileSkills(event.target.checked)} />
+              Add this skill to my profile
+            </label>}
           </div>
-
-          </div>
-
-          {/* Pinned Footer Submit */}
-          <div className="px-6 sm:px-8 py-4 border-t border-[#E2EAE6] bg-[#F7FAF8]/70 flex items-center justify-end gap-2.5 flex-shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2.5 rounded-xl text-xs font-bold text-[#64748B] hover:bg-slate-100 transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-white bg-[#16845B] hover:bg-[#126b4a] shadow-sm transition-all inline-flex items-center gap-2 disabled:opacity-60 cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4" />
-              <span>{isSubmitting ? 'Publishing...' : 'Publish Hosted Session'}</span>
-            </button>
+          <div className="space-y-3 border-t border-[#E2EAE6] bg-[#F7FAF8] px-6 py-4">
+            {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="flex items-center gap-2 text-xs font-semibold text-[#063F83]"><Coins className="h-4 w-4" /> {sessionCreditCost(durationMinutes)} credits per completed lesson</span>
+              <button disabled={submitting} className="rounded-xl bg-[#16845B] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#126b4a] disabled:opacity-60">
+                {submitting ? 'Publishing…' : 'Publish session'}
+              </button>
+            </div>
           </div>
         </form>
       </div>
     </div>,
-    document.body
+    document.body,
   );
-};
+}

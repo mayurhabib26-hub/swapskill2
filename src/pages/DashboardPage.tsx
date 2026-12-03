@@ -1,433 +1,164 @@
-import React, { useState } from 'react';
+import { ArrowRight, BookOpen, CalendarDays, Coins, GraduationCap, Plus, Wallet } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
-import { useApp } from '../context/AppContext';
+import { GuestDashboard } from '../components/layout/GuestDashboard';
 import { SessionCard } from '../components/sessions/SessionCard';
-import { PeerCard } from '../components/skills/PeerCard';
-import { HostSessionDialog } from '../components/sessions/HostSessionDialog';
-import {
-  Coins,
-  CalendarDays,
-  GraduationCap,
-  Sparkles,
-  ArrowRight,
-  ShieldCheck,
-  Clock,
-  CheckCircle2,
-  Lock,
-  ArrowUpRight,
-  TrendingUp,
-  PlusCircle,
-} from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import type { SessionStatus } from '../types';
 
-export const DashboardPage: React.FC = () => {
-  const { currentUser, sessions, users, transactions } = useApp();
-  const [hostModalOpen, setHostModalOpen] = useState(false);
+const activeStatuses = new Set<SessionStatus>(['accepted', 'awaiting_confirmation', 'completed']);
 
-  // Find user's upcoming active sessions (including open sessions hosted by currentUser)
-  const activeSessions = sessions.filter(
-    (s) =>
-      (s.teacherId === currentUser.id || s.learnerId === currentUser.id) &&
-      (s.status === 'open' ||
-        s.status === 'accepted' ||
-        s.status === 'requested' ||
-        s.status === 'awaiting_confirmation')
+export function DashboardPage() {
+  const { isAuthenticated } = useApp();
+  return isAuthenticated ? <AccountDashboard /> : <GuestDashboard />;
+}
+
+function AccountDashboard() {
+  const { currentUser, sessions, transactions } = useApp();
+  const firstName = currentUser.name.trim().split(/\s+/)[0];
+  const mySessions = sessions.filter((session) =>
+    currentUser.id && (session.teacherId === currentUser.id || session.learnerId === currentUser.id),
   );
-
-  // Open sessions hosted by other students ready to join
-  const openPeerSessions = sessions
-    .filter((s) => s.status === 'open' && s.teacherId !== currentUser.id)
-    .slice(0, 2);
-
-  // Peers from the database (prioritizing those matching current user's learning goals)
-  const recommendedPeers = users
-    .filter((u) => u.id !== currentUser.id)
-    .slice(0, 3);
-
-  const firstName = currentUser.name.split(' ')[0];
+  const active = mySessions.filter((session) => activeStatuses.has(session.status));
+  const requests = mySessions.filter((session) => session.status === 'requested');
+  const sessionsToReview = requests.filter((session) => session.teacherId === currentUser.id);
+  const sessionPreview = [
+    ...sessionsToReview,
+    ...active,
+    ...requests.filter((session) => session.learnerId === currentUser.id),
+  ].slice(0, 2);
+  const recentTransactions = transactions.slice(0, 3);
+  const skillGroups = [
+    { label: 'I teach', skills: currentUser.skillsTeaching, Icon: GraduationCap },
+    { label: 'I want to learn', skills: currentUser.skillsLearning, Icon: BookOpen },
+  ];
 
   return (
-    <AppShell pageTitle="Student Dashboard">
-      <div className="space-y-8">
-        {!currentUser.id && (
-          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="text-xs sm:text-sm text-amber-900">
-              <div className="font-bold">No student account loaded from database yet</div>
-              <p className="text-amber-800/80 text-xs mt-0.5">
-                Sign up to create a fresh student profile in MongoDB, or sign in to an existing database account.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 flex-shrink-0">
-              <Link
-                to="/signup"
-                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#063F83] hover:bg-[#082B50]"
-              >
-                Sign Up
-              </Link>
-              <Link
-                to="/profile"
-                className="px-4 py-2 rounded-xl text-xs font-bold text-[#063F83] bg-white border border-amber-300 hover:bg-amber-100/50"
-              >
-                Edit Profile
+    <AppShell pageTitle="Dashboard" showSkillSearch={false}>
+      <div className="space-y-6">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[#DCE8E3] pb-6 sm:pb-7">
+          <h1 className="font-heading text-3xl font-extrabold tracking-tight text-[#152238] sm:text-4xl">
+            {firstName ? `Welcome back, ${firstName}` : 'Welcome back'}
+          </h1>
+          <Link to="/host?create=1"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#137453] px-4 py-2.5 text-sm font-bold text-white shadow-soft transition-colors hover:bg-[#0D5D42]">
+            <Plus aria-hidden="true" className="h-4 w-4" />
+            Host a Session
+          </Link>
+        </header>
+
+        <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <section aria-labelledby="dashboard-sessions" className="min-w-0 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="dashboard-sessions" className="font-heading text-xl font-extrabold text-[#152238]">My sessions</h2>
+              <Link to={requests.length > 0 && (sessionsToReview.length > 0 || active.length === 0) ? '/sessions?tab=requests' : '/sessions'}
+                className="inline-flex items-center gap-1.5 text-sm font-bold text-[#063F83] hover:underline">
+                View sessions <ArrowRight aria-hidden="true" className="h-4 w-4" />
               </Link>
             </div>
-          </div>
-        )}
 
-        {/* Welcome Header */}
-        <div className="bg-gradient-to-r from-[#063F83] via-[#082B50] to-[#1769AA] rounded-3xl p-6 sm:p-8 text-white shadow-elevated relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-80 h-80 bg-[#C5E9DC]/15 rounded-full blur-3xl pointer-events-none" />
-          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-            <div>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold text-[#063F83] bg-[#C5E9DC] mb-3">
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Student Exchange Dashboard</span>
+            <dl className="grid grid-cols-2 divide-x divide-[#E2EAE6] overflow-hidden rounded-2xl border border-[#E2EAE6] bg-white shadow-soft">
+              <div className="p-4 sm:p-5">
+                <dt className="text-sm font-medium text-[#51647B]">Active sessions</dt>
+                <dd className="mt-1 font-heading text-2xl font-extrabold tabular-nums text-[#152238]">{active.length}</dd>
               </div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-                Welcome back, {firstName}!
-              </h1>
-              <p className="text-white/80 text-sm mt-1 max-w-lg">
-                Ready to learn something new today? You have {currentUser.creditsAvailable} available credits to request a 30-minute peer session.
-              </p>
-            </div>
-
-            <div className="flex-shrink-0 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setHostModalOpen(true)}
-                className="px-5 py-3 rounded-xl font-bold text-xs sm:text-sm text-white bg-[#16845B] hover:bg-[#126b4a] shadow-sm transition-all flex items-center gap-2 cursor-pointer"
-              >
-                <PlusCircle className="w-4 h-4" />
-                <span>Host a Session</span>
-              </button>
-              <Link
-                to="/explore"
-                className="px-5 py-3 rounded-xl font-bold text-xs sm:text-sm text-[#063F83] bg-[#C5E9DC] hover:bg-white shadow-sm transition-all flex items-center gap-2"
-              >
-                <span>Find a Peer Mentor</span>
-                <ArrowRight className="w-4 h-4" />
-              </Link>
-            </div>
-          </div>
-        </div>
-
-        {/* 4 Summary Stat Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-          {/* Card 1: Available Credits */}
-          <div className="bg-white rounded-2xl p-5 border border-[#E2EAE6] shadow-card">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-semibold text-[#64748B] uppercase tracking-wider">
-                Available Credits
-              </span>
-              <div className="w-9 h-9 rounded-xl bg-[#EAF6F0] text-[#16845B] flex items-center justify-center">
-                <Coins className="w-4 h-4" />
+              <div className="p-4 sm:p-5">
+                <dt className="text-sm font-medium text-[#51647B]">Pending requests</dt>
+                <dd className="mt-1 font-heading text-2xl font-extrabold tabular-nums text-[#152238]">{requests.length}</dd>
               </div>
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-[#063F83]">
-                {currentUser.creditsAvailable}
-              </span>
-              <span className="text-xs text-[#64748B]">credits</span>
-            </div>
-            <div className="mt-3 pt-3 border-t border-[#F1F5F3] flex items-center justify-between text-[11px]">
-              <span className="text-amber-700 font-medium">
-                {currentUser.creditsHeld} held in escrow
-              </span>
-              <Link to="/credits" className="font-bold text-[#063F83] hover:underline">
-                Wallet →
-              </Link>
-            </div>
-          </div>
+            </dl>
 
-          {/* Card 2: Upcoming Sessions */}
-          <div className="bg-white rounded-2xl p-5 border border-[#E2EAE6] shadow-card">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-semibold text-[#64748B] uppercase tracking-wider">
-                Upcoming Sessions
-              </span>
-              <div className="w-9 h-9 rounded-xl bg-[#F0F5FA] text-[#063F83] flex items-center justify-center">
-                <CalendarDays className="w-4 h-4" />
+            {sessionPreview.length > 0 ? (
+              <div className="grid gap-3">
+                {sessionPreview.map((session) => <SessionCard key={session.id} session={session} />)}
               </div>
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-[#152238]">
-                {activeSessions.length}
-              </span>
-              <span className="text-xs text-[#64748B]">scheduled</span>
-            </div>
-            <div className="mt-3 pt-3 border-t border-[#F1F5F3] flex items-center justify-between text-[11px]">
-              <span className="text-[#16845B] font-medium">30m 1:1 format</span>
-              <Link to="/sessions" className="font-bold text-[#063F83] hover:underline">
-                View all →
-              </Link>
-            </div>
-          </div>
-
-          {/* Card 3: Skills I Teach */}
-          <div className="bg-white rounded-2xl p-5 border border-[#E2EAE6] shadow-card">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-semibold text-[#64748B] uppercase tracking-wider">
-                Skills I Teach
-              </span>
-              <div className="w-9 h-9 rounded-xl bg-[#EAF6F0] text-[#063F83] flex items-center justify-center">
-                <GraduationCap className="w-4 h-4" />
+            ) : (
+              <div className="flex min-h-48 flex-col items-center justify-center rounded-2xl border border-dashed border-[#C8DAD1] bg-white/60 p-6 text-center">
+                <div className="rounded-xl bg-[#EAF3EF] p-2.5 text-[#137453]">
+                  <CalendarDays aria-hidden="true" className="h-5 w-5" />
+                </div>
+                <p className="mt-3 text-sm font-bold text-[#152238]">No active sessions or requests</p>
+                <p className="mt-1 text-sm text-[#51647B]">Your bookings will show up here.</p>
               </div>
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-[#152238]">
-                {currentUser.skillsTeaching.length}
-              </span>
-              <span className="text-xs text-[#64748B]">offerings</span>
-            </div>
-            <div className="mt-3 pt-3 border-t border-[#F1F5F3] text-[11px] text-[#64748B] truncate">
-              {currentUser.skillsTeaching.map((s) => s.skillName.split(' ')[0]).join(', ')}
-            </div>
-          </div>
+            )}
+          </section>
 
-          {/* Card 4: Learning Goals */}
-          <div className="bg-white rounded-2xl p-5 border border-[#E2EAE6] shadow-card">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-semibold text-[#64748B] uppercase tracking-wider">
-                Skills I Want
-              </span>
-              <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-700 flex items-center justify-center">
-                <Sparkles className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold text-[#152238]">
-                {currentUser.skillsLearning.length}
-              </span>
-              <span className="text-xs text-[#64748B]">in progress</span>
-            </div>
-            <div className="mt-3 pt-3 border-t border-[#F1F5F3] text-[11px] text-[#64748B] truncate">
-              {currentUser.skillsLearning.map((s) => s.skillName.split(' ')[0]).join(', ')}
-            </div>
-          </div>
-        </div>
-
-        {/* Section 1: Upcoming Scheduled Sessions */}
-        <div>
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="text-lg sm:text-xl font-heading font-extrabold text-[#152238]">
-                Upcoming 30-Minute Sessions
-              </h2>
-              <p className="text-xs text-[#64748B]">
-                Your confirmed lessons and pending requests requiring confirmation.
-              </p>
-            </div>
-            <Link
-              to="/sessions"
-              className="text-xs font-bold text-[#063F83] hover:underline flex items-center gap-1"
-            >
-              <span>Manage Sessions</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-
-          {activeSessions.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {activeSessions.map((session) => (
-                <SessionCard key={session.id} session={session} />
-              ))}
-            </div>
-          ) : (
-            <div className="bg-white rounded-2xl p-8 border border-[#E2EAE6] text-center">
-              <CalendarDays className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-              <h3 className="font-heading font-bold text-base text-[#152238]">
-                No upcoming sessions right now
-              </h3>
-              <p className="text-xs text-[#64748B] max-w-sm mx-auto mt-1 mb-4">
-                Explore student mentors in programming, design, and languages to schedule your next 30-minute lesson.
-              </p>
-              <div className="flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setHostModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#16845B] hover:bg-[#126b4a] cursor-pointer"
-                >
-                  <PlusCircle className="w-3.5 h-3.5" />
-                  <span>Host a Session</span>
-                </button>
-                <Link
-                  to="/explore"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#063F83]"
-                >
-                  <span>Browse Skills</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
+          <section aria-labelledby="dashboard-wallet" className="min-w-0 rounded-3xl border border-[#E2EAE6] bg-white shadow-soft">
+            <div className="space-y-4 p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="dashboard-wallet" className="font-heading text-lg font-extrabold text-[#152238]">Credit wallet</h2>
+                <Link to="/credits" className="inline-flex items-center gap-1.5 text-sm font-bold text-[#063F83] hover:underline">
+                  View wallet <ArrowRight aria-hidden="true" className="h-4 w-4" />
                 </Link>
               </div>
-            </div>
-          )}
-        </div>
-
-        {/* Open Hosted Sessions from Peers */}
-        {openPeerSessions.length > 0 && (
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h2 className="text-lg sm:text-xl font-heading font-extrabold text-[#152238]">
-                  Live Open Sessions Hosted by Students
-                </h2>
-                <p className="text-xs text-[#64748B]">
-                  Claim an open 30-minute teaching slot published by a fellow student.
+              <div className="rounded-2xl bg-[#102942] p-5 text-white">
+                <div className="flex items-start justify-between gap-3">
+                  <dl>
+                    <dt className="text-sm text-[#C8DCEE]">Available credits</dt>
+                    <dd className="mt-1 font-heading text-4xl font-extrabold leading-none tabular-nums">{currentUser.creditsAvailable}</dd>
+                  </dl>
+                  <Wallet aria-hidden="true" className="h-5 w-5 text-[#BFEADA]" />
+                </div>
+                <p className="mt-4 border-t border-white/20 pt-3 text-xs font-semibold text-[#DCECE6]">
+                  {currentUser.creditsHeld} held for bookings
                 </p>
               </div>
-              <Link
-                to="/explore"
-                className="text-xs font-bold text-[#063F83] hover:underline flex items-center gap-1"
-              >
-                <span>Explore All</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {openPeerSessions.map((session) => (
-                <SessionCard key={session.id} session={session} />
-              ))}
-            </div>
-          </div>
-        )}
 
-        {/* Section 2: Recommended Peers for Your Learning Goals */}
-        <div>
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="text-lg sm:text-xl font-heading font-extrabold text-[#152238]">
-                Recommended Student Mentors
-              </h2>
-              <p className="text-xs text-[#64748B]">
-                Peers who teach skills matching your current learning targets.
-              </p>
+            <div className="border-t border-[#E2EAE6] px-5 pb-3 pt-4 sm:px-6">
+              <h3 className="text-sm font-bold text-[#152238]">Recent credit activity</h3>
+              {recentTransactions.length > 0 ? (
+                <ul className="divide-y divide-[#EAF0ED]">
+                  {recentTransactions.map((transaction) => {
+                    const incoming = transaction.amount > 0;
+                    return (
+                      <li key={transaction.id} className="flex items-start gap-3 py-3">
+                        <span className="mt-0.5 rounded-lg bg-[#EEF4F1] p-2 text-[#137453]">
+                          <Coins aria-hidden="true" className="h-4 w-4" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="break-words text-sm font-medium leading-snug text-[#152238]">{transaction.description}</p>
+                          <p className="mt-1 text-xs text-[#51647B]">{transaction.date}</p>
+                        </div>
+                        <span aria-label={`${incoming ? 'Plus ' : ''}${transaction.amount} credits`}
+                          className={`shrink-0 text-sm font-bold tabular-nums ${incoming ? 'text-[#137453]' : 'text-[#51647B]'}`}>
+                          {incoming ? '+' : ''}{transaction.amount}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="py-3 text-sm text-[#51647B]">No credit activity yet.</p>
+              )}
             </div>
-            <Link
-              to="/explore"
-              className="text-xs font-bold text-[#063F83] hover:underline flex items-center gap-1"
-            >
-              <span>View All Peers</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-
-          {recommendedPeers.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {recommendedPeers.map((peer) => (
-                <PeerCard key={peer.id} peer={peer} />
-              ))}
-            </div>
-          ) : (
-            <div className="bg-white rounded-2xl p-8 border border-[#E2EAE6] text-center text-xs text-[#64748B]">
-              No other student mentors in the database yet. Invite peers to sign up or host a session!
-            </div>
-          )}
+          </section>
         </div>
 
-        {/* Section 3: Learning Activity & Credit Escrow Timeline */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Credit Escrow Explainer Card */}
-          <div className="bg-white rounded-2xl p-6 border border-[#E2EAE6] shadow-card">
-            <div className="flex items-center gap-2 mb-4">
-              <ShieldCheck className="w-5 h-5 text-[#16845B]" />
-              <h3 className="font-heading font-bold text-base text-[#152238]">
-                Escrow Credit Summary
-              </h3>
-            </div>
-            <div className="space-y-3 text-xs">
-              <div className="p-3 rounded-xl bg-[#EAF6F0] border border-[#C5E9DC] flex items-center justify-between">
-                <div>
-                  <div className="font-bold text-[#063F83]">Available Balance</div>
-                  <div className="text-[11px] text-[#64748B]">Ready to book sessions</div>
-                </div>
-                <span className="text-lg font-extrabold text-[#063F83]">
-                  {currentUser.creditsAvailable}
-                </span>
-              </div>
-
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between">
-                <div>
-                  <div className="font-bold text-amber-900">Held in Escrow</div>
-                  <div className="text-[11px] text-amber-700">Reserved for accepted sessions</div>
-                </div>
-                <span className="text-lg font-extrabold text-amber-800">
-                  {currentUser.creditsHeld}
-                </span>
-              </div>
-            </div>
-
-            <div className="mt-4 pt-4 border-t border-[#E2EAE6] text-center">
-              <Link
-                to="/credits"
-                className="text-xs font-bold text-[#063F83] hover:underline inline-flex items-center gap-1"
-              >
-                <span>View Full Transaction History</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
+        <section aria-labelledby="dashboard-skills" className="rounded-2xl border border-[#E2EAE6] bg-white p-5 shadow-soft sm:p-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h2 id="dashboard-skills" className="font-heading text-lg font-extrabold text-[#152238]">My skills</h2>
+            <Link to="/profile" className="text-sm font-bold text-[#063F83] hover:underline">Edit skills</Link>
           </div>
-
-          {/* Activity Stream */}
-          <div className="lg:col-span-2 bg-white rounded-2xl p-6 border border-[#E2EAE6] shadow-card">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <TrendingUp className="w-5 h-5 text-[#063F83]" />
-                <h3 className="font-heading font-bold text-base text-[#152238]">
-                  Recent Activity Stream
+          <div className="grid gap-4 sm:grid-cols-2 sm:divide-x sm:divide-[#E2EAE6]">
+            {skillGroups.map(({ label, skills, Icon }) => (
+              <div key={label} className="sm:[&+div]:pl-4">
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-[#152238]">
+                  <Icon aria-hidden="true" className="h-4 w-4 text-[#137453]" /> {label}
                 </h3>
+                {skills.length > 0 ? (
+                  <ul className="mt-2 flex flex-wrap gap-1.5 text-xs text-[#28445D]">
+                    {skills.slice(0, 4).map((skill) => <li key={skill.id} className="max-w-full break-words rounded-md bg-[#EEF4F1] px-2.5 py-1.5">{skill.skillName}</li>)}
+                    {skills.length > 4 && <li className="px-2 py-1.5 text-[#51647B]">+{skills.length - 4} more</li>}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-sm text-[#51647B]">No skills added yet.</p>
+                )}
               </div>
-              <span className="text-xs text-[#64748B]">Live demo state</span>
-            </div>
-
-            <div className="space-y-4">
-              {transactions.slice(0, 4).map((tx) => (
-                <div
-                  key={tx.id}
-                  className="flex items-start justify-between p-3 rounded-xl bg-[#F7FAF8] border border-[#E2EAE6] text-xs"
-                >
-                  <div className="flex items-start gap-3">
-                    <div
-                      className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5 ${
-                        tx.type === 'starter'
-                          ? 'bg-[#EAF6F0] text-[#16845B]'
-                          : tx.type === 'held'
-                          ? 'bg-amber-100 text-amber-800'
-                          : tx.type === 'earned'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-blue-100 text-blue-800'
-                      }`}
-                    >
-                      {tx.type === 'held' ? (
-                        <Lock className="w-4 h-4" />
-                      ) : tx.type === 'starter' ? (
-                        <Sparkles className="w-4 h-4" />
-                      ) : (
-                        <Coins className="w-4 h-4" />
-                      )}
-                    </div>
-                    <div>
-                      <div className="font-bold text-[#152238]">{tx.description}</div>
-                      <div className="text-[11px] text-[#64748B] mt-0.5">{tx.date}</div>
-                    </div>
-                  </div>
-
-                  <span
-                    className={`font-mono font-bold text-sm ${
-                      tx.amount > 0 ? 'text-[#16845B]' : 'text-amber-800'
-                    }`}
-                  >
-                    {tx.amount > 0 ? `+${tx.amount}` : tx.amount} Credit
-                  </span>
-                </div>
-              ))}
-            </div>
+            ))}
           </div>
-        </div>
+        </section>
       </div>
-
-      <HostSessionDialog
-        isOpen={hostModalOpen}
-        onClose={() => setHostModalOpen(false)}
-      />
     </AppShell>
   );
-};
+}

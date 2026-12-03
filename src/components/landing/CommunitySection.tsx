@@ -29,7 +29,7 @@ export const CommunitySection: React.FC = () => {
       name1: 'Alex (CS)',
       avatar2: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=100',
       name2: 'Maya (Design)',
-      story: 'Alex taught Java data structures for 30 minutes, earned 1 credit, and immediately booked Maya to review his React app wireframes.',
+      story: 'Alex taught Java data structures for 30 minutes, earned 2 credits, and immediately booked Maya to review his React app wireframes.',
     },
     {
       title: 'From Language to Data',

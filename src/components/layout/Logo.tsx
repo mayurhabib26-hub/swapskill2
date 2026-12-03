@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { Link } from 'react-router-dom';
 
 interface LogoProps {
@@ -6,6 +6,7 @@ interface LogoProps {
   size?: 'sm' | 'md' | 'lg';
   className?: string;
   to?: string;
+  onClick?: () => void;
 }
 
 export const Logo: React.FC<LogoProps> = ({
@@ -13,18 +14,14 @@ export const Logo: React.FC<LogoProps> = ({
   size = 'md',
   className = '',
   to = '/',
+  onClick,
 }) => {
+  const clipId = useId();
   // Dimensions
   const iconSizes = {
     sm: 'w-7 h-7',
     md: 'w-9 h-9',
     lg: 'w-12 h-12',
-  };
-
-  const textSizes = {
-    sm: 'text-base',
-    md: 'text-xl',
-    lg: 'text-2xl',
   };
 
   // Text color based on variant
@@ -41,7 +38,7 @@ export const Logo: React.FC<LogoProps> = ({
         aria-hidden="true"
       >
         <defs>
-          <clipPath id="logo-clip">
+          <clipPath id={clipId}>
             <circle cx="20" cy="20" r="18.2" />
           </clipPath>
         </defs>
@@ -53,7 +50,7 @@ export const Logo: React.FC<LogoProps> = ({
           strokeWidth="1.1"
         />
         <g
-          clipPath="url(#logo-clip)"
+          clipPath={`url(#${clipId})`}
           stroke={variant === 'white' ? '#C5E9DC' : '#0d1b30'}
           fill="none"
           strokeLinecap="round"
@@ -85,6 +82,7 @@ export const Logo: React.FC<LogoProps> = ({
     return (
       <Link
         to={to}
+        onClick={onClick}
         className="inline-block transition-opacity hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-[#063F83]/20 rounded-lg"
       >
         {content}

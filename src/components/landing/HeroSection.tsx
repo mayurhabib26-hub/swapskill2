@@ -58,7 +58,7 @@ export const HeroSection: React.FC = () => {
               <Play className="w-3.5 h-3.5 ml-0.5 fill-[#0b1526] text-[#0b1526]" />
             </a>
             <span className="text-[20px] sm:text-[23px] font-[470] tracking-[-0.03em] text-[#0F182F]">
-              Teach 1 Hour. Earn 1 Credit. Learn Anything.
+              Teach 30 minutes, earn 2 credits
             </span>
           </div>
         </motion.div>

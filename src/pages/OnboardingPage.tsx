@@ -179,7 +179,7 @@ export const OnboardingPage: React.FC = () => {
                 </div>
                 <div className="border-t border-white/10 pt-3 flex justify-between text-xs text-white/80">
                   <span>Student: {currentUser.name}</span>
-                  <span>Worth: 2 x 30m Sessions</span>
+                  <span>Covers one 30-minute lesson</span>
                 </div>
               </div>
 
@@ -209,7 +209,6 @@ export const OnboardingPage: React.FC = () => {
               <HostSessionDialog
                 isOpen={hostModalOpen}
                 onClose={() => setHostModalOpen(false)}
-                onSuccess={() => navigate('/sessions')}
               />
             </div>
           ) : (

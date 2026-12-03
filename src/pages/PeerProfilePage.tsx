@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
 import { useApp } from '../context/AppContext';
 import { BookingDialog } from '../components/sessions/BookingDialog';
+import { HostedOfferings } from '../components/sessions/HostedOfferings';
+import { isAvailableSlot } from '../lib/hostedSessions';
 import {
   Star,
   GraduationCap,
@@ -21,14 +23,17 @@ import {
 
 export const PeerProfilePage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
-  const { users, reviews, startOrGetConversation } = useApp();
+  const { users, reviews, sessions, currentUser, startOrGetConversation } = useApp();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const featured = searchParams.get('offering');
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'skills' | 'availability' | 'reviews'>('overview');
+  const [tab, setTab] = useState<'overview' | 'skills' | 'availability' | 'reviews'>('overview');
+  const activeTab = featured ? 'availability' : tab;
   const [bookingOpen, setBookingOpen] = useState(false);
   const [selectedSkillToBook, setSelectedSkillToBook] = useState<string | undefined>(undefined);
 
-  const peer = users.find((u) => u.id === id) || users[0];
+  const peer = users.find((u) => u.id === id);
   if (!peer) {
     return (
       <AppShell pageTitle="Student Profile">
@@ -52,13 +57,26 @@ export const PeerProfilePage: React.FC = () => {
     );
   }
   const peerReviews = reviews.filter((r) => r.recipientId === peer.id);
+  const publishedSlots = sessions.filter((session) => session.teacherId === peer.id && session.status === 'open');
+  const openSlots = publishedSlots.filter((session) => isAvailableSlot(session));
+  const hasOffering = (skillName: string) => publishedSlots.some((slot) => slot.skillName.toLowerCase() === skillName.toLowerCase());
+  const isPeer = peer.id !== currentUser.id;
 
-  const handleMessage = () => {
-    const convId = startOrGetConversation(peer.id);
-    navigate(`/messages?conv=${convId}`);
+  const selectTab = (next: typeof tab) => {
+    if (featured) setSearchParams({});
+    setTab(next);
+  };
+
+  const handleMessage = async () => {
+    const convId = await startOrGetConversation(peer.id);
+    if (convId) navigate(`/messages?conv=${convId}`);
   };
 
   const handleBookWithSkill = (skillName: string) => {
+    if (hasOffering(skillName)) {
+      selectTab('availability');
+      return;
+    }
     setSelectedSkillToBook(skillName);
     setBookingOpen(true);
   };
@@ -134,13 +152,10 @@ export const PeerProfilePage: React.FC = () => {
               </button>
 
               <button
-                onClick={() => {
-                  setSelectedSkillToBook(undefined);
-                  setBookingOpen(true);
-                }}
+                onClick={() => selectTab('availability')}
                 className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-xs sm:text-sm font-bold text-white bg-[#063F83] hover:bg-[#082B50] shadow-sm hover:shadow-card transition-all"
               >
-                <span>Request 30m Session</span>
+                <span>View available sessions</span>
                 <Sparkles className="w-4 h-4 text-[#C5E9DC]" />
               </button>
             </div>
@@ -152,13 +167,13 @@ export const PeerProfilePage: React.FC = () => {
               [
                 { id: 'overview', label: 'Overview & Bio' },
                 { id: 'skills', label: 'Skills & Offerings' },
-                { id: 'availability', label: 'Schedule Availability' },
+                { id: 'availability', label: 'Available Sessions' },
                 { id: 'reviews', label: `Reviews (${peerReviews.length})` },
               ] as const
             ).map((t) => (
               <button
                 key={t.id}
-                onClick={() => setActiveTab(t.id)}
+                onClick={() => selectTab(t.id)}
                 className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
                   activeTab === t.id
                     ? 'bg-[#063F83] text-white shadow-sm'
@@ -228,7 +243,7 @@ export const PeerProfilePage: React.FC = () => {
                   <span>Escrow Guarantee</span>
                 </div>
                 <p className="text-xs text-[#64748B] leading-relaxed">
-                  Booking a 30m session holds 1 credit in escrow only when {peer.name} accepts. The credit is transferred once both participants confirm completion.
+                  Booking holds 2, 4, or 6 credits for a 30-, 60-, or 90-minute lesson. The credits transfer when you both confirm completion.
                 </p>
               </div>
             </div>
@@ -269,12 +284,12 @@ export const PeerProfilePage: React.FC = () => {
                       <span className="text-xs text-slate-500 font-medium">
                         {skill.sessionCount} sessions taught
                       </span>
-                      <button
+                      {isPeer && <button
                         onClick={() => handleBookWithSkill(skill.skillName)}
                         className="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-[#063F83] hover:bg-[#082B50] transition-colors"
                       >
-                        Request This Skill
-                      </button>
+                        {hasOffering(skill.skillName) ? 'View available sessions' : 'Request a custom time'}
+                      </button>}
                     </div>
                   </div>
                 ))}
@@ -313,12 +328,14 @@ export const PeerProfilePage: React.FC = () => {
 
         {/* Tab 3: Availability */}
         {activeTab === 'availability' && (
-          <div className="bg-white rounded-2xl p-6 border border-[#E2EAE6] shadow-card">
+          <div className="space-y-6">
+            <HostedOfferings slots={openSlots} featured={featured} />
+            {peer.availability.length > 0 && <div className="bg-white rounded-2xl p-6 border border-[#E2EAE6] shadow-card">
             <h3 className="font-heading font-bold text-base text-[#152238] mb-2">
               Weekly Availability Schedule
             </h3>
             <p className="text-xs text-[#64748B] mb-6">
-              All sessions are 30 minutes in duration. Select a day to request a time slot.
+              General availability shared by {peer.name}.
             </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
@@ -346,15 +363,10 @@ export const PeerProfilePage: React.FC = () => {
                       </div>
                     ))}
                   </div>
-                  <button
-                    onClick={() => setBookingOpen(true)}
-                    className="w-full py-1.5 text-center text-xs font-bold text-[#063F83] hover:underline"
-                  >
-                    Select this day
-                  </button>
                 </div>
               ))}
             </div>
+            </div>}
           </div>
         )}
 
@@ -367,7 +379,7 @@ export const PeerProfilePage: React.FC = () => {
                   Student Feedback & Reviews
                 </h3>
                 <p className="text-xs text-[#64748B]">
-                  Ratings left by verified peers after completing 30-minute sessions.
+                  Ratings left by verified peers after completing lessons.
                 </p>
               </div>
               <div className="flex items-center gap-1.5 text-sm font-bold text-[#152238]">
@@ -418,6 +430,7 @@ export const PeerProfilePage: React.FC = () => {
       </div>
 
       <BookingDialog
+        key={selectedSkillToBook}
         teacher={peer}
         isOpen={bookingOpen}
         onClose={() => setBookingOpen(false)}

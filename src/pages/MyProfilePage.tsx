@@ -1,556 +1,268 @@
-import React, { useState, useRef } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
+import { BookOpen, Camera, GraduationCap, Plus, Save, Trash2, UserRound } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
 import { useApp } from '../context/AppContext';
-import {
-  User,
-  GraduationCap,
-  BookOpen,
-  Calendar,
-  Sparkles,
-  Save,
-  Plus,
-  Trash2,
-  CheckCircle2,
-  ShieldCheck,
-  Globe,
-  UploadCloud,
-  Camera,
-  X,
-  Image as ImageIcon,
-} from 'lucide-react';
 import { SKILL_CATEGORIES } from '../data/mockData';
+import type { ProficiencyLevel, User } from '../types';
 
-export const MyProfilePage: React.FC = () => {
+type ProfileFields = Pick<User, 'name' | 'university' | 'major' | 'year' | 'bio' | 'avatar' | 'skillsTeaching' | 'skillsLearning'>;
+type SkillRow = { id: string; skillName: string; category: string; proficiency?: ProficiencyLevel };
+
+const academicYears = [
+  'Freshman (1st Year)', 'Sophomore (2nd Year)', 'Junior (3rd Year)', 'Senior (4th Year)', 'Graduate Student',
+];
+const proficiencyLevels: ProficiencyLevel[] = ['Beginner', 'Intermediate', 'Advanced', 'Expert'];
+const imageTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'];
+const fieldClass = 'mt-1.5 block w-full rounded-xl border border-[#D5E6DE] bg-[#F7FAF8] px-3 py-2.5 text-sm font-normal text-[#152238] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#137453]';
+
+function SkillList({ teaching = false, skills, onAdd, onRemove }: {
+  teaching?: boolean;
+  skills: SkillRow[];
+  onAdd: (name: string, category: string, level: ProficiencyLevel) => void;
+  onRemove: (id: string) => void;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState(SKILL_CATEGORIES[0].name);
+  const [level, setLevel] = useState<ProficiencyLevel>('Intermediate');
+  const nameInput = useRef<HTMLInputElement>(null);
+  const add = () => {
+    if (!name.trim()) return;
+    onAdd(name.trim(), category, level);
+    setName('');
+    setAdding(false);
+  };
+  const Icon = teaching ? GraduationCap : BookOpen;
+  const heading = teaching ? 'I teach' : 'I want to learn';
+
+  return (
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 text-sm font-bold text-[#152238]">
+          <Icon aria-hidden="true" className="h-4 w-4 text-[#137453]" /> {heading}
+        </h3>
+        <button type="button" aria-expanded={adding} onClick={() => {
+          setAdding(!adding);
+          if (!adding) requestAnimationFrame(() => nameInput.current?.focus());
+        }} className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold text-[#0C5B41] hover:bg-[#EDF5F0]">
+          {!adding && <Plus aria-hidden="true" className="h-4 w-4" />}{adding ? 'Cancel' : 'Add skill'}
+        </button>
+      </div>
+
+      {skills.length ? (
+        <ul className="divide-y divide-[#EAF0ED] overflow-hidden rounded-xl border border-[#E2EAE6]">
+          {skills.map((skill) => (
+            <li key={skill.id} className="flex items-center justify-between gap-2 px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="break-words text-sm font-semibold text-[#152238]">{skill.skillName}</p>
+                <p className="break-words text-xs text-[#51647B]">{[skill.category, skill.proficiency].filter(Boolean).join(' · ')}</p>
+              </div>
+              <button type="button" aria-label={`Remove ${skill.skillName}`} onClick={() => onRemove(skill.id)}
+                className="shrink-0 rounded-lg p-2 text-[#51647B] hover:bg-rose-50 hover:text-rose-700">
+                <Trash2 aria-hidden="true" className="h-4 w-4" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="text-sm text-[#51647B]">No skills added yet.</p>}
+
+      {adding && (
+        <div className="space-y-3 rounded-xl border border-[#D5E6DE] bg-[#F0F6F3] p-3">
+          <label className="block text-sm font-semibold text-[#152238]">
+            Skill name
+            <input ref={nameInput} className={fieldClass} value={name} placeholder={teaching ? 'e.g. React' : 'e.g. Photography'}
+              onChange={(event) => setName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); add(); }
+              }} />
+          </label>
+          <div className={`grid gap-2.5 ${teaching ? 'sm:grid-cols-2' : ''}`}>
+            <label className="min-w-0 text-sm font-semibold text-[#152238]">
+              Category
+              <select className={fieldClass} value={category} onChange={(event) => setCategory(event.target.value)}>
+                {SKILL_CATEGORIES.map((item) => <option key={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+            {teaching && (
+              <label className="min-w-0 text-sm font-semibold text-[#152238]">
+                Level
+                <select className={fieldClass} value={level} onChange={(event) => setLevel(event.target.value as ProficiencyLevel)}>
+                  {proficiencyLevels.map((option) => <option key={option}>{option}</option>)}
+                </select>
+              </label>
+            )}
+          </div>
+          <button type="button" disabled={!name.trim()} onClick={add}
+            className="rounded-lg bg-[#137453] px-3 py-2 text-xs font-bold text-white hover:bg-[#0D5D42] disabled:opacity-50">
+            Add to profile
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function MyProfilePage() {
   const { currentUser, updateCurrentUserProfile, addToast } = useApp();
+  const [edits, setEdits] = useState<Partial<ProfileFields>>({});
+  const [saving, setSaving] = useState(false);
+  const [processingPhoto, setProcessingPhoto] = useState(false);
+  const [photoName, setPhotoName] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
+  const profile = { ...currentUser, ...edits };
+  const changed = Object.keys(edits).length > 0;
+  const selectedYear = profile.year || '';
+  const edit = <K extends keyof ProfileFields>(field: K, value: ProfileFields[K]) => {
+    setEdits((previous) => ({ ...previous, [field]: value }));
+  };
 
-  const [name, setName] = useState(currentUser.name);
-  const [university, setUniversity] = useState(currentUser.university);
-  const [major, setMajor] = useState(currentUser.major);
-  const [year, setYear] = useState(currentUser.year || 'Junior (3rd Year)');
-  const [bio, setBio] = useState(currentUser.bio);
-  const [avatar, setAvatar] = useState(currentUser.avatar);
-  const [isSaving, setIsSaving] = useState(false);
-
-  // Avatar Upload & Drag-and-Drop state
-  const [isDragging, setIsDragging] = useState(false);
-  const [uploadFileName, setUploadFileName] = useState<string | null>(null);
-  const [isCustomUploaded, setIsCustomUploaded] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Sync form state when currentUser updates (e.g. from MongoDB live fetch)
-  React.useEffect(() => {
-    if (!isCustomUploaded) {
-      setName(currentUser.name);
-      setUniversity(currentUser.university);
-      setMajor(currentUser.major);
-      setYear(currentUser.year || 'Junior (3rd Year)');
-      setBio(currentUser.bio);
-      setAvatar(currentUser.avatar);
-      setTeachingSkills(currentUser.skillsTeaching);
-      setLearningSkills(currentUser.skillsLearning);
-    }
-  }, [currentUser, isCustomUploaded]);
-
-  // Teaching skills state
-  const [teachingSkills, setTeachingSkills] = useState(currentUser.skillsTeaching);
-  const [newSkillName, setNewSkillName] = useState('');
-  const [newSkillCategory, setNewSkillCategory] = useState('Programming');
-  const [newSkillProficiency, setNewSkillProficiency] = useState<'Beginner' | 'Intermediate' | 'Advanced' | 'Expert'>('Intermediate');
-
-  // Learning skills state
-  const [learningSkills, setLearningSkills] = useState(currentUser.skillsLearning);
-  const [newLearnName, setNewLearnName] = useState('');
-  const [newLearnCategory, setNewLearnCategory] = useState('UI/UX Design');
-
-  // Process & compress uploaded image using HTML Canvas
-  const processImageFile = (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      addToast('Invalid File Format', 'Please upload a valid image file (PNG, JPG, WEBP, or GIF).', 'error');
+  const choosePhoto = async (file?: File) => {
+    if (!file || processingPhoto || saving) return;
+    if (!imageTypes.includes(file.type) || file.size > 15 * 1024 * 1024) {
+      addToast('Could not select photo', 'Choose a PNG, JPG, WebP, or GIF up to 15 MB.', 'error');
       return;
     }
-
-    if (file.size > 15 * 1024 * 1024) {
-      addToast('File Too Large', 'Please select an image smaller than 15MB.', 'error');
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const img = new Image();
-      img.onload = () => {
-        // Center crop to a crisp 400x400 square for optimal profile rendering
-        const canvas = document.createElement('canvas');
-        const size = 400;
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        const minDim = Math.min(img.width, img.height);
-        const startX = (img.width - minDim) / 2;
-        const startY = (img.height - minDim) / 2;
-
-        ctx.drawImage(img, startX, startY, minDim, minDim, 0, 0, size, size);
-
-        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.88);
-        setAvatar(compressedDataUrl);
-        setUploadFileName(file.name);
-        setIsCustomUploaded(true);
-        addToast(
-          'Photo selected!',
-          'Preview updated. Click "Save Profile Changes" to save it to your account.',
-          'info'
-        );
-      };
-      img.onerror = () => {
-        addToast('Upload Error', 'Could not process the selected image.', 'error');
-      };
-      img.src = event.target?.result as string;
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(true);
-  };
-
-  const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(false);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragging(false);
-
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      processImageFile(e.dataTransfer.files[0]);
-    }
-  };
-
-  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      processImageFile(e.target.files[0]);
-    }
-  };
-
-  const handleResetToOriginal = () => {
-    setAvatar(currentUser.avatar);
-    setUploadFileName(null);
-    setIsCustomUploaded(false);
-    if (fileInputRef.current) fileInputRef.current.value = '';
-    addToast('Photo reset', 'Reverted back to your previously saved profile photo.', 'info');
-  };
-
-  const handleAddTeachSkill = () => {
-    if (!newSkillName.trim()) return;
-    setTeachingSkills([
-      ...teachingSkills,
-      {
-        id: 'ts_' + Date.now(),
-        skillName: newSkillName.trim(),
-        category: newSkillCategory,
-        proficiency: newSkillProficiency,
-        description: 'New skill offering prepared for 30m peer exchange.',
-        sessionCount: 0,
-      },
-    ]);
-    setNewSkillName('');
-  };
-
-  const handleRemoveTeachSkill = (id: string) => {
-    setTeachingSkills(teachingSkills.filter((s) => s.id !== id));
-  };
-
-  const handleAddLearnSkill = () => {
-    if (!newLearnName.trim()) return;
-    setLearningSkills([
-      ...learningSkills,
-      {
-        id: 'ls_' + Date.now(),
-        skillName: newLearnName.trim(),
-        category: newLearnCategory,
-        targetLevel: 'Intermediate',
-        goalDescription: 'Eager to learn from experienced peers.',
-      },
-    ]);
-    setNewLearnName('');
-  };
-
-  const handleRemoveLearnSkill = (id: string) => {
-    setLearningSkills(learningSkills.filter((s) => s.id !== id));
-  };
-
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsSaving(true);
+    setProcessingPhoto(true);
+    const url = URL.createObjectURL(file);
     try {
-      await updateCurrentUserProfile({
-        name,
-        university,
-        major,
-        year,
-        bio,
-        avatar,
-        skillsTeaching: teachingSkills,
-        skillsLearning: learningSkills,
-      });
-      setIsCustomUploaded(false);
-      setUploadFileName(null);
-    } catch (err) {
-      console.error('Failed to save profile changes:', err);
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 400;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Photo preview unavailable.');
+      const crop = Math.min(image.naturalWidth, image.naturalHeight);
+      const left = (image.naturalWidth - crop) / 2;
+      const top = (image.naturalHeight - crop) / 2;
+      context.drawImage(image, left, top, crop, crop, 0, 0, canvas.width, canvas.height);
+      edit('avatar', canvas.toDataURL('image/jpeg', 0.88));
+      setPhotoName(file.name);
+    } catch {
+      addToast('Could not open photo', 'Choose a different image and try again.', 'error');
     } finally {
-      setIsSaving(false);
+      URL.revokeObjectURL(url);
+      setProcessingPhoto(false);
+    }
+  };
+
+  const revertPhoto = () => {
+    setEdits(({ avatar: _avatar, ...otherEdits }) => otherEdits);
+    setPhotoName('');
+  };
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!changed || saving || processingPhoto || !profile.name.trim()) return;
+    setSaving(true);
+    try {
+      await updateCurrentUserProfile({ ...edits, ...(edits.name !== undefined && { name: edits.name.trim() }) });
+      setEdits({});
+      setPhotoName('');
+    } catch {
+      // The app shows the save error. Keep the draft available to retry.
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <AppShell pageTitle="My Profile">
-      <form onSubmit={handleSave} className="space-y-6">
-        {/* Header with Save Button */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-[#E2EAE6] shadow-card flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold text-[#063F83] bg-[#EAF6F0] border border-[#C5E9DC] mb-2">
-              <User className="w-3.5 h-3.5 text-[#16845B]" />
-              <span>Public Student Profile</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#152238] tracking-tight">
-              Edit Your Profile & Skills
-            </h1>
-            <p className="mt-1 text-sm text-[#64748B]">
-              Keep your major, bio, and skill offerings updated so campus peers can discover you.
-            </p>
-          </div>
+    <AppShell pageTitle="My Profile" showSkillSearch={false}>
+      <form onSubmit={save} className="space-y-6">
+        <header className="rounded-3xl border border-[#D5E6DE] bg-gradient-to-br from-[#E9F4EE] to-[#F0F5FA] px-5 py-6 sm:px-7 sm:py-7">
+          <h1 className="font-heading text-3xl font-extrabold tracking-tight text-[#152238] sm:text-4xl">My Profile</h1>
+          <p className="mt-1.5 text-sm text-[#435970]">Other members can see the profile details and skills you share here.</p>
+        </header>
 
-          <button
-            type="submit"
-            disabled={isSaving}
-            className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl font-bold text-xs sm:text-sm text-white bg-[#063F83] hover:bg-[#082B50] shadow-sm disabled:opacity-60 transition-all cursor-pointer"
-          >
-            <Save className={`w-4 h-4 ${isSaving ? 'animate-spin' : ''}`} />
-            <span>{isSaving ? 'Saving to Database...' : 'Save Profile Changes'}</span>
+        <fieldset disabled={saving} className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+          <section aria-labelledby="profile-details" className="min-w-0 space-y-5 rounded-2xl border border-[#DCE9E3] bg-white p-5 shadow-soft sm:p-6">
+            <h2 id="profile-details" className="font-heading text-lg font-extrabold text-[#152238]">Profile details</h2>
+            <div className="flex min-w-0 items-center gap-3 rounded-xl border border-[#E2EAE6] bg-[#F5F9F7] p-3 sm:gap-4 sm:p-4"
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                void choosePhoto(event.dataTransfer.files[0]);
+              }}>
+              {profile.avatar
+                ? <img src={profile.avatar} alt="Profile photo preview" className="h-16 w-16 shrink-0 rounded-2xl object-cover sm:h-20 sm:w-20" />
+                : <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-[#DFEFE7] text-[#137453] sm:h-20 sm:w-20">
+                  <UserRound aria-hidden="true" className="h-7 w-7" />
+                </span>}
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <p className="text-sm font-bold text-[#152238]">Profile photo</p>
+                <input ref={fileInput} type="file" accept={imageTypes.join(',')} className="hidden" aria-label="Choose a profile photo"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = '';
+                    void choosePhoto(file);
+                  }} />
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <button type="button" disabled={processingPhoto} onClick={() => fileInput.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#E4F1EA] px-2.5 py-2 text-xs font-bold text-[#0C5B41] hover:bg-[#D6EAE0] disabled:opacity-60">
+                    <Camera aria-hidden="true" className="h-4 w-4" /> {processingPhoto ? 'Preparing photo…' : profile.avatar ? 'Change photo' : 'Add photo'}
+                  </button>
+                  {photoName && <button type="button" onClick={revertPhoto} className="text-xs font-semibold text-[#51647B] hover:underline">Undo</button>}
+                </div>
+                <p className="truncate text-xs text-[#51647B]" title={photoName || undefined}>
+                  {photoName || 'PNG, JPG, WebP, or GIF up to 15 MB'}
+                </p>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="text-sm font-semibold text-[#152238]">
+                Display name
+                <input required className={fieldClass} value={profile.name} onChange={(event) => edit('name', event.target.value)} />
+              </label>
+              <label className="text-sm font-semibold text-[#152238]">
+                University or college
+                <input className={fieldClass} value={profile.university} onChange={(event) => edit('university', event.target.value)} />
+              </label>
+              <label className="text-sm font-semibold text-[#152238]">
+                Major or department
+                <input className={fieldClass} value={profile.major} onChange={(event) => edit('major', event.target.value)} />
+              </label>
+              <label className="text-sm font-semibold text-[#152238]">
+                Academic year
+                <select className={fieldClass} value={selectedYear} onChange={(event) => edit('year', event.target.value)}>
+                  <option value="">Select a year</option>
+                  {selectedYear && !academicYears.includes(selectedYear) && <option>{selectedYear}</option>}
+                  {academicYears.map((item) => <option key={item}>{item}</option>)}
+                </select>
+              </label>
+              <label className="text-sm font-semibold text-[#152238] sm:col-span-2">
+                Bio
+                <textarea className={fieldClass} rows={3} value={profile.bio}
+                  placeholder="What do you enjoy teaching or learning?" onChange={(event) => edit('bio', event.target.value)} />
+              </label>
+            </div>
+          </section>
+
+          <section aria-labelledby="profile-skills" className="min-w-0 space-y-5 rounded-2xl border border-[#DCE9E3] bg-white p-5 shadow-soft sm:p-6">
+            <h2 id="profile-skills" className="font-heading text-lg font-extrabold text-[#152238]">My skills</h2>
+            <SkillList teaching skills={profile.skillsTeaching}
+              onAdd={(skillName, category, proficiency) => edit('skillsTeaching', [...profile.skillsTeaching, {
+                id: 'ts_' + Date.now(), skillName, category, proficiency, description: '', sessionCount: 0,
+              }])}
+              onRemove={(id) => edit('skillsTeaching', profile.skillsTeaching.filter((item) => item.id !== id))} />
+            <div className="border-t border-[#E2EAE6] pt-5">
+              <SkillList skills={profile.skillsLearning}
+                onAdd={(skillName, category) => edit('skillsLearning', [...profile.skillsLearning, {
+                  id: 'ls_' + Date.now(), skillName, category, targetLevel: 'Intermediate', goalDescription: '',
+                }])}
+                onRemove={(id) => edit('skillsLearning', profile.skillsLearning.filter((item) => item.id !== id))} />
+            </div>
+          </section>
+        </fieldset>
+
+        <footer className="sticky bottom-2 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D5E6DE] bg-white/95 px-3 py-2.5 shadow-card backdrop-blur sm:px-4">
+          <span role="status" className="text-xs font-semibold text-[#51647B]">{changed && !saving ? 'Unsaved changes' : ''}</span>
+          <button type="submit" disabled={!changed || saving || processingPhoto || !profile.name.trim()}
+            className="ml-auto inline-flex items-center gap-2 rounded-xl bg-[#137453] px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#0D5D42] disabled:bg-[#E6EFEB] disabled:text-[#516C61]">
+            <Save aria-hidden="true" className="h-4 w-4" /> {saving ? 'Saving…' : 'Save changes'}
           </button>
-        </div>
-
-        {/* Basic Info */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-[#E2EAE6] shadow-card space-y-6">
-          <h3 className="font-heading font-bold text-base text-[#152238]">
-            Basic Information
-          </h3>
-
-          {/* Profile Photo Pick & Drop Zone */}
-          <div className="pb-4 border-b border-[#F1F5F3]">
-            <label className="block text-xs font-semibold text-[#152238] uppercase tracking-wider mb-3">
-              Profile Photo
-            </label>
-
-            <div className="flex flex-col sm:flex-row items-center gap-6">
-              {/* Avatar Preview */}
-              <div className="relative group flex-shrink-0">
-                <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl overflow-hidden ring-4 ring-[#EAF6F0] shadow-card bg-slate-100 flex items-center justify-center relative">
-                  {avatar ? (
-                    <img
-                      src={avatar}
-                      alt={name}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <User className="w-12 h-12 text-slate-300" />
-                  )}
-                  {/* Hover Overlay Button */}
-                  <div
-                    onClick={() => fileInputRef.current?.click()}
-                    className="absolute inset-0 bg-[#063F83]/70 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center text-white cursor-pointer"
-                  >
-                    <Camera className="w-6 h-6 mb-1" />
-                    <span className="text-[10px] font-bold">Pick Photo</span>
-                  </div>
-                </div>
-
-                {isCustomUploaded && (
-                  <span
-                    className="absolute -top-1.5 -right-1.5 bg-[#16845B] text-white p-1 rounded-full shadow-md"
-                    title="New photo ready to save"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                  </span>
-                )}
-              </div>
-
-              {/* Drag and Drop Zone */}
-              <div
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
-                className={`flex-1 w-full border-2 border-dashed rounded-3xl p-6 text-center cursor-pointer transition-all ${
-                  isDragging
-                    ? 'border-[#063F83] bg-[#EAF6F0] scale-[1.01] shadow-elevated'
-                    : 'border-[#C5E9DC] hover:border-[#063F83]/50 bg-[#F7FAF8] hover:bg-white'
-                }`}
-              >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png, image/jpeg, image/jpg, image/webp, image/gif"
-                  onChange={handleFileInputChange}
-                  className="hidden"
-                />
-
-                <div className="flex flex-col items-center justify-center pointer-events-none">
-                  <div
-                    className={`w-12 h-12 rounded-2xl flex items-center justify-center mb-2.5 transition-colors ${
-                      isDragging ? 'bg-[#063F83] text-white' : 'bg-[#EAF6F0] text-[#063F83]'
-                    }`}
-                  >
-                    <UploadCloud className="w-6 h-6" />
-                  </div>
-
-                  <p className="text-xs sm:text-sm font-bold text-[#152238]">
-                    {isDragging ? 'Drop photo here to upload' : 'Drag & drop your photo here, or browse files'}
-                  </p>
-                  <p className="text-[11px] text-[#64748B] mt-1">
-                    Supports PNG, JPG, WEBP, or GIF up to 15MB · Auto-crops to square
-                  </p>
-
-                  {uploadFileName && (
-                    <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-700">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span className="truncate max-w-[220px]">{uploadFileName}</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Status & Revert Action */}
-            <div className="mt-3 flex items-center justify-between text-xs">
-              <span className="text-[#64748B] text-[11px]">
-                {isCustomUploaded
-                  ? 'New photo loaded! Click "Save Profile Changes" above to save it.'
-                  : 'Your profile photo is displayed across all peer cards, sessions, and live chat.'}
-              </span>
-
-              {isCustomUploaded && (
-                <button
-                  type="button"
-                  onClick={handleResetToOriginal}
-                  className="text-xs text-rose-600 hover:text-rose-800 font-semibold inline-flex items-center gap-1 hover:underline ml-auto"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>Revert to original photo</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-[#152238] uppercase tracking-wider mb-1.5">
-                Full Display Name
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] text-sm text-[#152238] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#152238] uppercase tracking-wider mb-1.5">
-                University / College
-              </label>
-              <input
-                type="text"
-                value={university}
-                onChange={(e) => setUniversity(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] text-sm text-[#152238] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#152238] uppercase tracking-wider mb-1.5">
-                Major / Department
-              </label>
-              <input
-                type="text"
-                value={major}
-                onChange={(e) => setMajor(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] text-sm text-[#152238] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#152238] uppercase tracking-wider mb-1.5">
-                Academic Year
-              </label>
-              <select
-                value={year}
-                onChange={(e) => setYear(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] text-sm text-[#152238] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-              >
-                <option value="Freshman (1st Year)">Freshman (1st Year)</option>
-                <option value="Sophomore (2nd Year)">Sophomore (2nd Year)</option>
-                <option value="Junior (3rd Year)">Junior (3rd Year)</option>
-                <option value="Senior (4th Year)">Senior (4th Year)</option>
-                <option value="Graduate Student">Graduate Student</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-[#152238] uppercase tracking-wider mb-1.5">
-              Personal Bio & Introduction
-            </label>
-            <textarea
-              rows={3}
-              value={bio}
-              onChange={(e) => setBio(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] text-sm text-[#152238] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83]"
-            />
-          </div>
-        </div>
-
-        {/* Skills I Can Teach Management */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-[#E2EAE6] shadow-card space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="font-heading font-bold text-base text-[#152238]">
-              Skills You Teach (Earn Credits)
-            </h3>
-            <span className="text-xs text-[#16845B] font-semibold">
-              {teachingSkills.length} active offerings
-            </span>
-          </div>
-
-          <div className="space-y-3">
-            {teachingSkills.map((st) => (
-              <div
-                key={st.id}
-                className="flex items-center justify-between p-3.5 rounded-xl bg-[#F7FAF8] border border-[#E2EAE6]"
-              >
-                <div>
-                  <div className="font-bold text-sm text-[#152238]">{st.skillName}</div>
-                  <div className="text-xs text-[#64748B] mt-0.5">
-                    Category: {st.category} · Proficiency: <span className="font-semibold text-[#063F83]">{st.proficiency}</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveTeachSkill(st.id)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                  aria-label="Remove skill"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
-          </div>
-
-          {/* Add Teaching Skill Input Row */}
-          <div className="pt-3 border-t border-[#E2EAE6] grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-            <input
-              type="text"
-              value={newSkillName}
-              onChange={(e) => setNewSkillName(e.target.value)}
-              placeholder="New skill (e.g. Next.js, C++)"
-              className="sm:col-span-2 px-3 py-2 rounded-xl border border-[#E2EAE6] text-xs text-[#152238] focus:outline-none focus:ring-1 focus:ring-[#063F83]"
-            />
-            <select
-              value={newSkillCategory}
-              onChange={(e) => setNewSkillCategory(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-[#E2EAE6] text-xs text-[#152238] focus:outline-none focus:ring-1 focus:ring-[#063F83]"
-            >
-              {SKILL_CATEGORIES.map((c) => (
-                <option key={c.id} value={c.name}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={handleAddTeachSkill}
-              className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#EAF6F0] text-[#063F83] font-bold text-xs hover:bg-[#C5E9DC] transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Add Skill</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Skills I Want to Learn Management */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-[#E2EAE6] shadow-card space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="font-heading font-bold text-base text-[#152238]">
-              Skills You Want to Learn (Spend Credits)
-            </h3>
-            <span className="text-xs text-[#063F83] font-semibold">
-              {learningSkills.length} goals
-            </span>
-          </div>
-
-          <div className="space-y-3">
-            {learningSkills.map((sl) => (
-              <div
-                key={sl.id}
-                className="flex items-center justify-between p-3.5 rounded-xl bg-[#EAF6F0]/50 border border-[#C5E9DC]"
-              >
-                <div>
-                  <div className="font-bold text-sm text-[#152238]">{sl.skillName}</div>
-                  <div className="text-xs text-[#64748B] mt-0.5">
-                    Category: {sl.category}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveLearnSkill(sl.id)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                  aria-label="Remove skill"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
-          </div>
-
-          {/* Add Learning Skill Input Row */}
-          <div className="pt-3 border-t border-[#E2EAE6] grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-            <input
-              type="text"
-              value={newLearnName}
-              onChange={(e) => setNewLearnName(e.target.value)}
-              placeholder="Target skill (e.g. Graphic Design)"
-              className="sm:col-span-2 px-3 py-2 rounded-xl border border-[#E2EAE6] text-xs text-[#152238] focus:outline-none focus:ring-1 focus:ring-[#063F83]"
-            />
-            <select
-              value={newLearnCategory}
-              onChange={(e) => setNewLearnCategory(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-[#E2EAE6] text-xs text-[#152238] focus:outline-none focus:ring-1 focus:ring-[#063F83]"
-            >
-              {SKILL_CATEGORIES.map((c) => (
-                <option key={c.id} value={c.name}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={handleAddLearnSkill}
-              className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#EAF6F0] text-[#063F83] font-bold text-xs hover:bg-[#C5E9DC] transition-colors"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Add Target</span>
-            </button>
-          </div>
-        </div>
+        </footer>
       </form>
     </AppShell>
   );
-};
+}

@@ -20,7 +20,7 @@ export const HowItWorks: React.FC = () => {
       num: '03',
       icon: CalendarCheck,
       title: 'Book a Session',
-      desc: 'Request a 30-minute session. When the teacher accepts, 1 credit is safely held in escrow.',
+      desc: 'Choose a 30-, 60-, or 90-minute lesson. Your credits are reserved when you book.',
     },
     {
       num: '04',

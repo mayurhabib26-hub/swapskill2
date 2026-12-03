@@ -1,245 +1,175 @@
-import React, { useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowRight, Bell, CalendarDays, CheckCircle2, ChevronDown, CircleAlert, LogOut, Menu, Search, Settings2, UserRound, Wallet } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useApp } from '../../context/AppContext';
-import {
-  Search,
-  Bell,
-  Coins,
-  Menu,
-  User,
-  LogOut,
-  ChevronDown,
-  CheckCircle2,
-  Calendar,
-} from 'lucide-react';
+import { sessionDateTime } from '../../lib/hostedSessions';
 
 interface TopbarProps {
   onOpenMobileNav: () => void;
   pageTitle?: string;
+  showSkillSearch?: boolean;
 }
 
-export const Topbar: React.FC<TopbarProps> = ({ onOpenMobileNav, pageTitle }) => {
-  const { currentUser, sessions, isMongoConnected, logoutUser, addToast } = useApp();
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+type Popover = 'notifications' | 'account';
+
+const iconButton = 'relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[#28445D] transition-colors hover:bg-[#EEF4F1] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#137453]';
+const panelClass = 'absolute right-0 top-full mt-2 overflow-hidden rounded-2xl border border-[#DCE9E3] bg-white shadow-elevated';
+const accountLink = 'flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-[#152238] hover:bg-[#EEF4F1]';
+
+export function Topbar({ onOpenMobileNav, pageTitle, showSkillSearch = true }: TopbarProps) {
+  const { currentUser, sessions, isMongoConnected, isDbLoading, logoutUser, addToast } = useApp();
+  const [open, setOpen] = useState<Popover | null>(null);
+  const [search, setSearch] = useState('');
+  const controls = useRef<HTMLDivElement>(null);
+  const notificationsTrigger = useRef<HTMLButtonElement>(null);
+  const accountTrigger = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
 
-  // Derive live notifications from database sessions
-  const liveNotifications = currentUser.id
-    ? sessions
-        .filter(
-          (s) =>
-            (s.teacherId === currentUser.id || s.learnerId === currentUser.id) &&
-            (s.status === 'requested' || s.status === 'accepted' || s.status === 'awaiting_confirmation')
-        )
-        .slice(0, 5)
-    : [];
+  const notifications = currentUser.id ? sessions.filter((session) =>
+    (session.teacherId === currentUser.id || session.learnerId === currentUser.id) &&
+    ['requested', 'accepted', 'awaiting_confirmation'].includes(session.status),
+  ).slice(0, 5) : [];
+  const walletLabel = currentUser.creditsHeld > 0
+    ? `Wallet, ${currentUser.creditsAvailable} credits available, ${currentUser.creditsHeld} on hold`
+    : `Wallet, ${currentUser.creditsAvailable} credits available`;
 
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (searchQuery.trim()) {
-      navigate(`/explore?search=${encodeURIComponent(searchQuery.trim())}`);
-    }
+  useEffect(() => {
+    if (!open) return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !controls.current?.contains(event.target)) setOpen(null);
+    };
+    const dismissWithEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setOpen(null);
+      (open === 'notifications' ? notificationsTrigger : accountTrigger).current?.focus();
+    };
+    document.addEventListener('pointerdown', dismissOutside);
+    document.addEventListener('keydown', dismissWithEscape);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside);
+      document.removeEventListener('keydown', dismissWithEscape);
+    };
+  }, [open]);
+
+  const toggle = (panel: Popover) => setOpen((previous) => previous === panel ? null : panel);
+  const close = () => setOpen(null);
+
+  const searchSkills = (event: FormEvent) => {
+    event.preventDefault();
+    if (!search.trim()) return;
+    close();
+    navigate(`/explore?search=${encodeURIComponent(search.trim())}`);
   };
 
-  const handleLogout = () => {
+  const signOut = () => {
+    close();
     logoutUser();
-    addToast('Signed out', 'Redirecting to home page...', 'info');
-    navigate('/');
+    addToast('Signed out', undefined, 'info');
+    navigate('/login', { replace: true });
   };
 
   return (
-    <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-[#E2EAE6] h-16 flex items-center justify-between px-4 sm:px-6 lg:px-8">
-      {/* Left: Mobile menu button & page title / search */}
-      <div className="flex items-center gap-3 flex-1 max-w-lg">
-        <button
-          onClick={onOpenMobileNav}
-          className="lg:hidden p-2 rounded-xl text-slate-600 hover:text-[#063F83] hover:bg-[#F7FAF8] focus:outline-none"
-          aria-label="Open sidebar"
-        >
-          <Menu className="w-5 h-5" />
-        </button>
-
-        {pageTitle && (
-          <h1 className="text-base sm:text-lg font-bold text-[#152238] font-heading hidden sm:block truncate mr-4">
-            {pageTitle}
-          </h1>
-        )}
-
-        {/* Search Input */}
-        <form onSubmit={handleSearchSubmit} className="relative flex-1 max-w-xs sm:max-w-sm">
-          <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-            <Search className="w-4 h-4" />
-          </div>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search skills, peers, Java, Figma..."
-            className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-[#E2EAE6] bg-[#F7FAF8] text-xs sm:text-sm text-[#152238] placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#063F83] transition-all"
-          />
-        </form>
-      </div>
-
-      {/* Right Controls */}
-      <div className="flex items-center gap-2.5 sm:gap-3.5">
-        {/* Live Database Status Pill */}
-        <span
-          className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
-            isMongoConnected
-              ? 'bg-emerald-50 text-[#16845B] border-emerald-200'
-              : 'bg-amber-50 text-amber-800 border-amber-200'
-          }`}
-          title={isMongoConnected ? 'Connected to MongoDB Atlas' : 'Database offline or connecting'}
-        >
-          <span
-            className={`w-2 h-2 rounded-full ${
-              isMongoConnected ? 'bg-[#16845B]' : 'bg-amber-500 animate-pulse'
-            }`}
-          />
-          <span>{isMongoConnected ? 'DB Live' : 'DB Offline'}</span>
-        </span>
-
-        {/* Credit Balance Pill */}
-        <Link
-          to="/credits"
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EAF6F0] border border-[#C5E9DC] text-xs font-bold text-[#063F83] hover:bg-[#C5E9DC]/60 transition-colors"
-          title={`${currentUser.creditsAvailable} available credits, ${currentUser.creditsHeld} held in escrow`}
-        >
-          <Coins className="w-4 h-4 text-[#16845B]" />
-          <span>{currentUser.creditsAvailable}</span>
-          <span className="text-[11px] font-normal text-[#16845B] hidden md:inline">Credits</span>
-          {currentUser.creditsHeld > 0 && (
-            <span className="text-[10px] bg-amber-200 text-amber-900 px-1.5 py-0.2 rounded-full font-mono">
-              {currentUser.creditsHeld} held
-            </span>
-          )}
-        </Link>
-
-        {/* Notifications Dropdown */}
-        <div className="relative">
-          <button
-            onClick={() => setNotificationsOpen(!notificationsOpen)}
-            className="p-2 rounded-xl text-slate-600 hover:text-[#063F83] hover:bg-[#F7FAF8] relative transition-colors"
-            aria-label="View notifications"
-          >
-            <Bell className="w-4 h-4 sm:w-5 sm:h-5" />
-            {liveNotifications.length > 0 && (
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#16845B]" />
-            )}
+    <header className="sticky top-0 z-30 h-16 border-b border-[#DCE9E3] bg-white/95 backdrop-blur">
+      <div className="mx-auto flex h-full w-full max-w-7xl items-center justify-between gap-2 px-3 sm:gap-5 sm:px-6 lg:px-8">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-4">
+          <button type="button" onClick={onOpenMobileNav} aria-label="Open sidebar" className={`${iconButton} lg:hidden`}>
+            <Menu aria-hidden="true" className="h-5 w-5" />
           </button>
-
-          {notificationsOpen && (
-            <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-elevated border border-[#E2EAE6] py-3 z-50 animate-in fade-in slide-in-from-top-2">
-              <div className="px-4 pb-2 border-b border-[#E2EAE6] flex items-center justify-between">
-                <span className="font-heading font-bold text-xs uppercase tracking-wider text-[#152238]">
-                  Notifications
-                </span>
-                <span className="text-[10px] font-bold text-[#16845B] bg-[#EAF6F0] px-2 py-0.5 rounded-full">
-                  {liveNotifications.length} Active
-                </span>
-              </div>
-              <div className="divide-y divide-[#F1F5F3] max-h-72 overflow-y-auto">
-                {liveNotifications.length > 0 ? (
-                  liveNotifications.map((s) => {
-                    const isTeacher = s.teacherId === currentUser.id;
-                    const partner = isTeacher ? s.learnerName : s.teacherName;
-                    return (
-                      <div key={s.id} className="p-3 hover:bg-[#F7FAF8] transition-colors flex items-start gap-3">
-                        <div className="w-8 h-8 rounded-full bg-[#EAF6F0] text-[#16845B] flex items-center justify-center flex-shrink-0 mt-0.5">
-                          {s.status === 'accepted' ? (
-                            <CheckCircle2 className="w-4 h-4" />
-                          ) : (
-                            <Calendar className="w-4 h-4 text-[#063F83]" />
-                          )}
-                        </div>
-                        <div className="text-xs min-w-0">
-                          <p className="font-semibold text-[#152238] truncate">
-                            {s.status === 'requested'
-                              ? `${partner} requested ${s.skillName}`
-                              : s.status === 'accepted'
-                              ? `${s.skillName} scheduled with ${partner}`
-                              : `Confirm ${s.skillName} with ${partner}`}
-                          </p>
-                          <p className="text-[#64748B] text-[11px] mt-0.5">
-                            {s.scheduledDate} · {s.scheduledTime}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <div className="p-5 text-center text-xs text-[#64748B]">
-                    No active session notifications in the database yet.
-                  </div>
-                )}
-              </div>
-              <div className="p-2 border-t border-[#E2EAE6] text-center">
-                <Link
-                  to="/sessions"
-                  onClick={() => setNotificationsOpen(false)}
-                  className="text-xs font-bold text-[#063F83] hover:underline"
-                >
-                  View all sessions & requests
-                </Link>
-              </div>
-            </div>
+          <p className="min-w-0 truncate font-heading text-sm font-extrabold text-[#152238] sm:text-lg">
+            {pageTitle || 'SwapSkill'}
+          </p>
+          {showSkillSearch && (
+            <form onSubmit={searchSkills} className="relative hidden min-w-0 max-w-64 flex-1 sm:block">
+              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#137453]" />
+              <input type="search" aria-label="Search skills" placeholder="Search skills"
+                className="w-full rounded-xl border border-[#DCE9E3] bg-[#F7FAF8] py-2 pl-9 pr-3 text-sm text-[#152238] focus:outline-none focus:ring-2 focus:ring-[#137453]"
+                value={search} onChange={(event) => setSearch(event.target.value)} />
+            </form>
           )}
         </div>
 
-        {/* User Avatar & Menu */}
-        <div className="relative">
-          <button
-            onClick={() => setProfileMenuOpen(!profileMenuOpen)}
-            className="flex items-center gap-2 p-1 rounded-xl hover:bg-[#F7FAF8] transition-colors focus:outline-none"
-          >
-            {currentUser.avatar ? (
-              <img
-                src={currentUser.avatar}
-                alt={currentUser.name}
-                className="w-8 h-8 rounded-full object-cover ring-2 ring-[#063F83]/20"
-              />
-            ) : (
-              <div className="w-8 h-8 rounded-full bg-[#EAF6F0] text-[#063F83] flex items-center justify-center ring-2 ring-[#063F83]/20">
-                <User className="w-4 h-4" />
-              </div>
-            )}
-            <ChevronDown className="w-3.5 h-3.5 text-slate-500 hidden sm:block" />
+        <div ref={controls} className="relative flex shrink-0 items-center gap-1 sm:gap-2">
+          {!isDbLoading && !isMongoConnected && (
+            <span role="status" title="Connection issue" className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2 py-1.5 text-xs font-semibold text-amber-800">
+              <CircleAlert aria-hidden="true" className="h-4 w-4" />
+              <span className="sr-only xl:not-sr-only">Connection issue</span>
+            </span>
+          )}
+          <Link to="/credits" aria-label={walletLabel} title={walletLabel} onClick={close}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#EAF3EF] px-2.5 text-sm font-bold text-[#0C5B41] transition-colors hover:bg-[#DCEDE4] sm:px-3">
+            <Wallet aria-hidden="true" className="h-4 w-4" />
+            <span className="tabular-nums">{currentUser.creditsAvailable}</span>
+            <span className="hidden text-xs font-semibold sm:inline">credits</span>
+          </Link>
+
+          <button ref={notificationsTrigger} type="button" aria-label="Notifications"
+            aria-expanded={open === 'notifications'} aria-controls="topbar-notifications" onClick={() => toggle('notifications')}
+            className={`${iconButton} ${open === 'notifications' ? 'bg-[#EEF4F1]' : ''}`}>
+            <Bell aria-hidden="true" className="h-5 w-5" />
+            {notifications.length > 0 && <span aria-hidden="true" className="absolute right-2 top-1.5 h-2 w-2 rounded-full border border-white bg-[#137453]" />}
           </button>
 
-          {profileMenuOpen && (
-            <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-elevated border border-[#E2EAE6] py-2 z-50">
-              <div className="px-4 py-2 border-b border-[#E2EAE6]">
-                <div className="text-xs font-bold text-[#152238]">{currentUser.name}</div>
-                <div className="text-[11px] text-[#64748B]">{currentUser.email}</div>
-              </div>
+          <span aria-hidden="true" className="mx-0.5 hidden h-6 w-px bg-[#DCE9E3] sm:block" />
+          <button ref={accountTrigger} type="button" aria-label="Account" aria-expanded={open === 'account'}
+            aria-controls="topbar-account" onClick={() => toggle('account')}
+            className={`flex h-10 items-center gap-1.5 rounded-xl px-1 text-[#51647B] transition-colors hover:bg-[#EEF4F1] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#137453] sm:pr-2 ${open === 'account' ? 'bg-[#EEF4F1]' : ''}`}>
+            {currentUser.avatar
+              ? <img src={currentUser.avatar} alt="" className="h-8 w-8 rounded-full object-cover" />
+              : <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#EAF3EF] text-[#0C5B41]">
+                <UserRound aria-hidden="true" className="h-4 w-4" />
+              </span>}
+            <ChevronDown aria-hidden="true" className={`hidden h-3.5 w-3.5 sm:block ${open === 'account' ? 'rotate-180' : ''}`} />
+          </button>
 
-              <Link
-                to="/profile"
-                onClick={() => setProfileMenuOpen(false)}
-                className="flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-[#152238] hover:bg-[#EAF6F0] hover:text-[#063F83] transition-colors"
-              >
-                <User className="w-4 h-4" />
-                <span>My Profile</span>
+          {open === 'notifications' && (
+            <section id="topbar-notifications" aria-label="Notifications" className={`${panelClass} w-[min(21rem,calc(100vw_-_1.5rem))]`}>
+              <h2 className="border-b border-[#E2EAE6] px-4 py-3 font-heading text-base font-extrabold text-[#152238]">Notifications</h2>
+              {notifications.length ? (
+                <ul className="max-h-64 divide-y divide-[#EAF0ED] overflow-y-auto">
+                  {notifications.map((session) => {
+                    const teacher = session.teacherId === currentUser.id;
+                    const partner = teacher ? session.learnerName : session.teacherName;
+                    const title = session.title || session.skillName;
+                    const request = session.status === 'requested';
+                    const confirmed = session.status === 'accepted';
+                    const Icon = confirmed ? CheckCircle2 : CalendarDays;
+                    const label = request ? (teacher ? `${partner} requested ${title}` : `Request pending with ${partner}`)
+                      : confirmed ? `${title} confirmed with ${partner}` : `Confirm ${title} with ${partner}`;
+                    return (
+                      <li key={session.id}>
+                        <Link to={request ? '/sessions?tab=requests' : '/sessions'} onClick={close}
+                          className="flex items-start gap-3 px-4 py-3 hover:bg-[#F4F8F6]">
+                          <span className="shrink-0 rounded-lg bg-[#EAF3EF] p-2 text-[#137453]"><Icon aria-hidden="true" className="h-4 w-4" /></span>
+                          <span className="min-w-0">
+                            <span className="block break-words text-sm font-semibold text-[#152238]">{label}</span>
+                            <span className="mt-0.5 block text-xs text-[#51647B]">{sessionDateTime(session)}</span>
+                          </span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : <p className="px-4 py-6 text-center text-sm text-[#51647B]">No session notifications yet.</p>}
+              <Link to="/sessions" onClick={close} className="flex items-center justify-between border-t border-[#E2EAE6] px-4 py-3 text-sm font-bold text-[#063F83] hover:bg-[#F4F8F6]">
+                View sessions <ArrowRight aria-hidden="true" className="h-4 w-4" />
               </Link>
+            </section>
+          )}
 
-              <div className="border-t border-[#E2EAE6] my-1" />
-
-              <button
-                onClick={() => {
-                  setProfileMenuOpen(false);
-                  handleLogout();
-                }}
-                className="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 transition-colors text-left"
-              >
-                <LogOut className="w-4 h-4" />
-                <span>Sign Out</span>
-              </button>
-            </div>
+          {open === 'account' && (
+            <section id="topbar-account" aria-label="Account" className={`${panelClass} w-52`}>
+              <h2 className="break-words border-b border-[#E2EAE6] px-4 py-3 font-heading text-sm font-extrabold text-[#152238]">{currentUser.name}</h2>
+              <div className="p-1.5">
+                <Link to="/profile" onClick={close} className={accountLink}><UserRound aria-hidden="true" className="h-4 w-4 text-[#137453]" /> My profile</Link>
+                <Link to="/settings" onClick={close} className={accountLink}><Settings2 aria-hidden="true" className="h-4 w-4 text-[#137453]" /> Settings</Link>
+                <button type="button" onClick={signOut} className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-rose-700 hover:bg-rose-50">
+                  <LogOut aria-hidden="true" className="h-4 w-4" /> Sign out
+                </button>
+              </div>
+            </section>
           )}
         </div>
       </div>
     </header>
   );
-};
+}

@@ -1,4 +1,6 @@
 import { User, Session, CreditTransaction, Conversation, Message, Review, DisputeReport } from '../types';
+import type { SessionAction } from './credits';
+import type { HostedSessionInput } from './hostedSessions';
 
 const API_BASE = '/api';
 export const AUTH_TOKEN_KEY = 'swapskill_auth_token';
@@ -98,16 +100,6 @@ export const api = {
     return res.json();
   },
 
-  createUser: async (user: User): Promise<User> => {
-    const res = await fetch(`${API_BASE}/users`, {
-      method: 'POST',
-      headers: authHeaders(true),
-      body: JSON.stringify(user),
-    });
-    if (!res.ok) throw new Error('Failed to create user');
-    return res.json();
-  },
-
   // Sessions
   getSessions: async (): Promise<Session[]> => {
     const res = await fetch(`${API_BASE}/sessions`, { headers: authHeaders() });
@@ -115,23 +107,42 @@ export const api = {
     return res.json();
   },
 
-  createSession: async (session: Session): Promise<Session> => {
+  createSession: async (session: Partial<Session>): Promise<Session> => {
     const res = await fetch(`${API_BASE}/sessions`, {
       method: 'POST',
       headers: authHeaders(true),
       body: JSON.stringify(session),
     });
-    if (!res.ok) throw new Error('Failed to create session');
+    if (!res.ok) throw new Error((await res.json()).error || 'Failed to create session');
     return res.json();
   },
 
-  updateSession: async (id: string, updates: Partial<Session>): Promise<Session> => {
+  publishHostedSession: async (input: HostedSessionInput): Promise<Session[]> => {
+    const res = await fetch(`${API_BASE}/sessions/hosted`, {
+      method: 'POST',
+      headers: authHeaders(true),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new Error((await res.json()).error || 'Failed to publish session');
+    return res.json();
+  },
+
+  requestHostedSlot: async (id: string): Promise<{ session: Session; slot: Session }> => {
+    const res = await fetch(`${API_BASE}/sessions/${id}/request`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error((await res.json()).error || 'Failed to request time slot');
+    return res.json();
+  },
+
+  updateSession: async (id: string, action: SessionAction): Promise<{ session: Session; slot?: Session }> => {
     const res = await fetch(`${API_BASE}/sessions/${id}`, {
       method: 'PUT',
       headers: authHeaders(true),
-      body: JSON.stringify(updates),
+      body: JSON.stringify({ action }),
     });
-    if (!res.ok) throw new Error('Failed to update session');
+    if (!res.ok) throw new Error((await res.json()).error || 'Failed to update session');
     return res.json();
   },
 
@@ -139,16 +150,6 @@ export const api = {
   getTransactions: async (): Promise<CreditTransaction[]> => {
     const res = await fetch(`${API_BASE}/transactions`, { headers: authHeaders() });
     if (!res.ok) throw new Error('Failed to fetch transactions');
-    return res.json();
-  },
-
-  createTransaction: async (tx: CreditTransaction): Promise<CreditTransaction> => {
-    const res = await fetch(`${API_BASE}/transactions`, {
-      method: 'POST',
-      headers: authHeaders(true),
-      body: JSON.stringify(tx),
-    });
-    if (!res.ok) throw new Error('Failed to record transaction');
     return res.json();
   },
 
@@ -176,13 +177,16 @@ export const api = {
     return res.json();
   },
 
-  createConversation: async (conv: Conversation): Promise<Conversation> => {
+  createConversation: async (participantId: string): Promise<Conversation> => {
     const res = await fetch(`${API_BASE}/conversations`, {
       method: 'POST',
       headers: authHeaders(true),
-      body: JSON.stringify(conv),
+      body: JSON.stringify({ participantId }),
     });
-    if (!res.ok) throw new Error('Failed to create conversation');
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || 'Failed to create conversation');
+    }
     return res.json();
   },
 
@@ -198,7 +202,7 @@ export const api = {
     return res.json();
   },
 
-  sendMessage: async (msg: Message): Promise<Message> => {
+  sendMessage: async (msg: Pick<Message, 'conversationId' | 'text' | 'timestamp'>): Promise<Message> => {
     const res = await fetch(`${API_BASE}/messages`, {
       method: 'POST',
       headers: authHeaders(true),
@@ -215,13 +219,13 @@ export const api = {
     return res.json();
   },
 
-  updateDispute: async (id: string, updates: Partial<DisputeReport>): Promise<DisputeReport> => {
+  updateDispute: async (id: string, action: 'resolve' | 'refund' | 'dismiss'): Promise<DisputeReport> => {
     const res = await fetch(`${API_BASE}/disputes/${id}`, {
       method: 'PUT',
       headers: authHeaders(true),
-      body: JSON.stringify(updates),
+      body: JSON.stringify({ action }),
     });
-    if (!res.ok) throw new Error('Failed to update dispute');
+    if (!res.ok) throw new Error((await res.json()).error || 'Failed to update dispute');
     return res.json();
   },
 };

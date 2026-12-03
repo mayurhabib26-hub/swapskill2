@@ -11,7 +11,7 @@ const ART_SLIDES = [
     image: '/auth-art-exact.jpg',
     fallback: 'https://images.unsplash.com/photo-1541701494587-cb58502866ab?auto=format&fit=crop&w=1600&q=85',
     title: 'Start Your Skill Exchange Journey',
-    subtitle: 'Join hundreds of campus peers trading 30m knowledge sessions. Zero cash needed.',
+    subtitle: 'Join hundreds of campus peers trading skills in 30-, 60-, or 90-minute lessons. Zero cash needed.',
   },
   {
     id: 2,

@@ -269,7 +269,7 @@ const PRESETS = {
 
 const DEFAULT_CREW: CrewMember[] = [
   { kind: "yeti", letter: 0, seat: "front", offset: -0.32, name: "Bruno", says: "Teach what you know!" },
-  { kind: "bird", letter: 1, seat: "top", offset: 0.02, name: "Pip", says: "SwapSkill for 1 credit!" },
+  { kind: "bird", letter: 1, seat: "top", offset: 0.02, name: "Pip", says: "Earn credits on SwapSkill!" },
   { kind: "mushroom", letter: 3, seat: "front", offset: 0.12, scale: 0.95, name: "Morel", says: "No cash needed." },
   { kind: "kid", letter: 5, seat: "top", offset: -0.05, name: "Juno", says: "Peer verified sessions!" },
   { kind: "ghost", letter: 6, seat: "behind", offset: 0, name: "Boo", says: "Start with 2 free credits!" },

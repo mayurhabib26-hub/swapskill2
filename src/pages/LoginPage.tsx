@@ -18,7 +18,7 @@ const ART_SLIDES = [
     image: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1600&q=85',
     fallback: '/auth-art-exact.jpg',
     title: 'Time-Banking for University Students',
-    subtitle: 'Teach 30 minutes, earn 1 credit. Spend your credit to learn any skill you want.',
+    subtitle: 'Teach 30 minutes to earn 2 credits. Spend them on any skill you want to learn.',
   },
   {
     id: 3,

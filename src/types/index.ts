@@ -60,6 +60,13 @@ export interface User {
 
 export interface Session {
   id: string;
+  hostedSeriesId?: string;
+  hostedSlotId?: string;
+  slotReserved?: boolean;
+  title?: string;
+  description?: string;
+  topics?: string[];
+  skillLevel?: 'Beginner' | 'Intermediate' | 'Advanced';
   teacherId: string;
   teacherName: string;
   teacherAvatar: string;
@@ -70,14 +77,16 @@ export interface Session {
   skillCategory: string;
   scheduledDate: string;
   scheduledTime: string;
+  startsAt?: string;
   durationMinutes: number; // default 30
   meetingMode: 'Online' | 'On-Campus' | 'Both';
   meetingLocationOrLink?: string;
   status: SessionStatus;
-  creditCost: number; // 1
+  creditCost: number;
   creditHeld: boolean;
   teacherConfirmed: boolean;
   learnerConfirmed: boolean;
+  noShowReported?: boolean;
   createdAt: string;
   notes?: string;
   learningGoal?: string;
@@ -85,6 +94,7 @@ export interface Session {
 
 export interface CreditTransaction {
   id: string;
+  userId?: string;
   date: string;
   type: TransactionType;
   sessionId?: string;
@@ -106,6 +116,7 @@ export interface Message {
 
 export interface Conversation {
   id: string;
+  legacyIds?: string[];
   participantId: string;
   participantName: string;
   participantAvatar: string;

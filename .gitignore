@@ -15,9 +15,10 @@ coverage
 *.tsbuildinfo
 *.local
 
-# Environment & Secret Files (Never push to GitHub)
+# Local environment files and private keys
 .env
 .env.*
+!/.env.example
 *.pem
 *.key
 

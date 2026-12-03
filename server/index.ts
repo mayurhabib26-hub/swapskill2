@@ -5,12 +5,17 @@ try {
 
 import http from 'node:http';
 import crypto from 'node:crypto';
-import express, { Request, Response, NextFunction } from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import { Server as SocketIOServer } from 'socket.io';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import { connectDB, getDBStatus } from './db';
+import { CreditError, creditEntry } from './creditRules';
+import { createCreditSession, listWalletEntries, performSessionAction, publishHostedSession, requestHostedSlot, reviewCreditDispute } from './wallet';
+import { STARTER_CREDITS } from '../src/lib/credits';
+import { createChat, getChatPeerId, listChatMessages, listChats, readChatMessages, saveChatMessage } from './chat';
+import type { Message, Session } from '../src/types';
 import {
   UserModel,
   SessionModel,
@@ -60,11 +65,7 @@ const broadcastOnlineUsers = () => {
 
 // Empty in-memory fallback cache (never pre-seeded with fake mock data)
 let cachedUsers: any[] = [];
-let cachedSessions: any[] = [];
-let cachedTransactions: any[] = [];
 let cachedReviews: any[] = [];
-let cachedConversations: any[] = [];
-let cachedMessages: Record<string, any[]> = {};
 let cachedDisputes: any[] = [];
 let cachedCategories = [...SKILL_CATEGORIES];
 
@@ -149,18 +150,27 @@ const sanitizeUser = (userDoc: any) => {
   return plain;
 };
 
+const sendChatMessage = async (userId: string, payload: Partial<Message>) => {
+  const message = await saveChatMessage(userId, payload, cachedUsers);
+  io.to(`user:${message.senderId}`).to(`user:${message.receiverId}`).emit('message:receive', message);
+  return message;
+};
+
 // ── Socket.IO Real-Time Communication ──
 io.on('connection', (socket) => {
   console.log(`[Socket.IO] Client connected: ${socket.id}`);
 
   // Register user presence and personal notification room
-  socket.on('user:online', (userId: string) => {
-    if (!userId) return;
-
-    // Remove previous mapping if user switched roles/accounts on same socket
+  socket.on('user:online', (token: string | null) => {
+    const userId = typeof token === 'string' ? verifyToken(token)?.sub : undefined;
     const prevUserId = socketToUser.get(socket.id);
-    if (prevUserId && prevUserId !== userId) {
+    if (prevUserId === userId) {
+      socket.emit('users:online', Array.from(onlineUsers.keys()));
+      return;
+    }
+    if (prevUserId) {
       socket.leave(`user:${prevUserId}`);
+      socketToUser.delete(socket.id);
       const prevSet = onlineUsers.get(prevUserId);
       if (prevSet) {
         prevSet.delete(socket.id);
@@ -168,71 +178,22 @@ io.on('connection', (socket) => {
       }
     }
 
-    socketToUser.set(socket.id, userId);
-    socket.join(`user:${userId}`);
-
-    if (!onlineUsers.has(userId)) {
-      onlineUsers.set(userId, new Set());
+    if (userId) {
+      socketToUser.set(socket.id, userId);
+      socket.join(`user:${userId}`);
+      if (!onlineUsers.has(userId)) onlineUsers.set(userId, new Set());
+      onlineUsers.get(userId)!.add(socket.id);
     }
-    onlineUsers.get(userId)!.add(socket.id);
     broadcastOnlineUsers();
   });
 
-  // Join & leave conversation rooms
-  socket.on('conversation:join', (conversationId: string) => {
-    if (!conversationId) return;
-    socket.join(`conv:${conversationId}`);
-  });
-
-  socket.on('conversation:leave', (conversationId: string) => {
-    if (!conversationId) return;
-    socket.leave(`conv:${conversationId}`);
-  });
-
   // Real-time chat message send + MongoDB persistence
-  socket.on('message:send', async (msgPayload: any, ack?: (res: any) => void) => {
+  socket.on('message:send', async (msgPayload: Partial<Message>, ack?: (res: any) => void) => {
     try {
-      const msg = {
-        ...msgPayload,
-        id: msgPayload.id || `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        timestamp: msgPayload.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        read: false,
-      };
-
-      if (isDBReady()) {
-        await MessageModel.findOneAndUpdate(
-          { id: msg.id },
-          { $setOnInsert: msg },
-          { upsert: true, new: true }
-        );
-        await ConversationModel.findOneAndUpdate(
-          { id: msg.conversationId },
-          {
-            $set: {
-              lastMessage: msg.text,
-              lastMessageTimestamp: msg.timestamp,
-            },
-          }
-        );
-      } else {
-        if (!cachedMessages[msg.conversationId]) cachedMessages[msg.conversationId] = [];
-        if (!cachedMessages[msg.conversationId].some((m) => m.id === msg.id)) {
-          cachedMessages[msg.conversationId].push(msg);
-        }
-        cachedConversations = cachedConversations.map((c) =>
-          c.id === msg.conversationId
-            ? { ...c, lastMessage: msg.text, lastMessageTimestamp: msg.timestamp }
-            : c
-        );
-      }
-
-      // Broadcast to active conversation room and both users' personal rooms
-      io.to(`conv:${msg.conversationId}`)
-        .to(`user:${msg.receiverId}`)
-        .to(`user:${msg.senderId}`)
-        .emit('message:receive', msg);
-
-      if (typeof ack === 'function') ack({ ok: true, message: msg });
+      const userId = socketToUser.get(socket.id);
+      if (!userId) throw new Error('Please sign in to send messages.');
+      const message = await sendChatMessage(userId, msgPayload);
+      if (typeof ack === 'function') ack({ ok: true, message });
     } catch (error: any) {
       console.error('[Socket.IO] Error handling message:send:', error.message);
       if (typeof ack === 'function') ack({ ok: false, error: error.message });
@@ -240,40 +201,23 @@ io.on('connection', (socket) => {
   });
 
   // Typing indicators
-  socket.on('typing:start', ({ conversationId, userId, userName }: { conversationId: string; userId: string; userName: string }) => {
-    if (!conversationId) return;
-    socket.to(`conv:${conversationId}`).emit('typing:update', {
-      conversationId,
-      userId,
-      userName,
-      isTyping: true,
-    });
-  });
-
-  socket.on('typing:stop', ({ conversationId, userId }: { conversationId: string; userId: string }) => {
-    if (!conversationId) return;
-    socket.to(`conv:${conversationId}`).emit('typing:update', {
-      conversationId,
-      userId,
-      isTyping: false,
-    });
-  });
+  const sendTypingUpdate = (conversationId: string, isTyping: boolean) => {
+    const userId = socketToUser.get(socket.id);
+    const peerId = userId && getChatPeerId(conversationId, userId);
+    if (!peerId) return;
+    socket.to(`user:${peerId}`).emit('typing:update', { conversationId, userId, isTyping });
+  };
+  socket.on('typing:start', (conversationId: string) => sendTypingUpdate(conversationId, true));
+  socket.on('typing:stop', (conversationId: string) => sendTypingUpdate(conversationId, false));
 
   // Read receipts
-  socket.on('message:read', async ({ conversationId, userId }: { conversationId: string; userId: string }) => {
-    if (!conversationId || !userId) return;
+  socket.on('message:read', async (conversationId: string) => {
+    const userId = socketToUser.get(socket.id);
+    const peerId = userId && getChatPeerId(conversationId, userId);
+    if (!peerId) return;
     try {
-      if (isDBReady()) {
-        await MessageModel.updateMany(
-          { conversationId, receiverId: userId, read: false },
-          { $set: { read: true } }
-        );
-        await ConversationModel.findOneAndUpdate(
-          { id: conversationId },
-          { $set: { unreadCount: 0 } }
-        );
-      }
-      io.to(`conv:${conversationId}`).emit('message:read_ack', { conversationId, readerId: userId });
+      await readChatMessages(userId, peerId);
+      io.to(`user:${peerId}`).to(`user:${userId}`).emit('message:read_ack', { conversationId, readerId: userId });
     } catch (error: any) {
       console.error('[Socket.IO] Error handling message:read:', error.message);
     }
@@ -324,29 +268,25 @@ app.post('/api/auth/signup', async (req: Request, res: Response) => {
     const cleanEmail = String(email).trim().toLowerCase();
     const cleanName = String(name).trim();
 
-    if (isDBReady()) {
-      const existing = await UserModel.findOne({ email: cleanEmail }).lean();
-      if (existing) {
-        return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
-      }
-    } else if (cachedUsers.some((u) => u.email?.toLowerCase() === cleanEmail)) {
+    if (!isDBReady()) return res.status(503).json({ error: 'Registration is temporarily unavailable. Please try again shortly.' });
+    if (await UserModel.exists({ email: cleanEmail })) {
       return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
     }
 
     const userPayload = {
-      id: 'usr_' + Date.now(),
+      id: 'usr_' + crypto.randomUUID(),
       name: cleanName,
       email: cleanEmail,
       passwordHash: hashPassword(String(password)),
       avatar: '',
-      role: 'student',
+      role: 'student' as const,
       university: '',
       major: '',
       year: 'Freshman (1st Year)',
       bio: '',
       rating: 5.0,
       reviewCount: 0,
-      creditsAvailable: 2,
+      creditsAvailable: STARTER_CREDITS,
       creditsHeld: 0,
       skillsTeaching: [],
       skillsLearning: [],
@@ -356,27 +296,20 @@ app.post('/api/auth/signup', async (req: Request, res: Response) => {
       verifiedStudent: true,
     };
 
-    let createdUser: any = userPayload;
-    if (isDBReady()) {
-      createdUser = await UserModel.create(userPayload);
-      await TransactionModel.create({
-        id: 'tx_' + Date.now(),
-        date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        type: 'starter',
-        amount: 2,
-        status: 'completed',
-        description: `Welcome starter bonus for ${cleanName}: +2 Credits added to wallet.`,
-      });
-    } else {
-      cachedUsers.push(userPayload);
-    }
+    const starter = creditEntry(userPayload.id, 'starter', STARTER_CREDITS);
+    const createdUser = await mongoose.connection.transaction(async (db) => {
+      const [user] = await UserModel.create([userPayload], { session: db });
+      await TransactionModel.create([starter], { session: db });
+      return user;
+    });
 
     const safeUser = sanitizeUser(createdUser);
     const token = signToken(safeUser.id);
     io.emit('user:created', safeUser);
     return res.status(201).json({ user: safeUser, token });
   } catch (error: any) {
-    res.status(500).json({ error: error.message || 'Signup failed.' });
+    if (error.code === 11000) return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
+    res.status(500).json({ error: 'Signup failed. Please try again.' });
   }
 });
 
@@ -457,52 +390,27 @@ app.get('/api/users/:id', requireAuth, async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/users', requireAuth, async (req: Request, res: Response) => {
+const editableProfileFields = ['name', 'avatar', 'university', 'major', 'year', 'bio',
+  'skillsTeaching', 'skillsLearning', 'languages', 'availability', 'portfolioLinks'];
+
+app.put('/api/users/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = req.authUserId!;
+  if (req.params.id !== id) return res.status(403).json({ error: 'You can only edit your own profile.' });
+  const updates = Object.fromEntries(editableProfileFields
+    .filter((field) => Object.hasOwn(req.body || {}, field))
+    .map((field) => [field, req.body[field]]));
+  if (req.body?.role === 'student') updates.role = 'student';
   try {
-    let created = req.body;
-    if (isDBReady()) {
-      created = await UserModel.create(req.body);
-    } else {
-      cachedUsers.push(req.body);
-    }
-    const safe = sanitizeUser(created);
-    io.emit('user:created', safe);
-    return res.status(201).json(safe);
+    const existing = cachedUsers.find((user) => user.id === id);
+    const updated = isDBReady()
+      ? await UserModel.findOneAndUpdate({ id }, { $set: updates }, { returnDocument: 'after', runValidators: true }).lean()
+      : existing && Object.assign(existing, updates);
+    if (!updated) return res.status(404).json({ error: 'Student profile not found.' });
+    const safe = sanitizeUser(updated);
+    io.emit('user:updated', safe);
+    res.json(safe);
   } catch (error: any) {
     res.status(400).json({ error: error.message });
-  }
-});
-
-app.put('/api/users/:id', requireAuth, async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    console.log(`[Server] PUT /api/users/${id} received, payload size:`, JSON.stringify(req.body).length, 'bytes');
-
-    if (isDBReady()) {
-      const updated = await UserModel.findOneAndUpdate(
-        { id },
-        { $set: req.body },
-        { returnDocument: 'after', upsert: true }
-      ).lean();
-      console.log(`[MongoDB] User ${id} updated/upserted in database successfully.`);
-      io.emit('user:updated', updated);
-      return res.json(updated);
-    }
-
-    const idx = cachedUsers.findIndex((u) => u.id === id);
-    if (idx !== -1) {
-      cachedUsers[idx] = { ...cachedUsers[idx], ...req.body };
-      io.emit('user:updated', cachedUsers[idx]);
-      return res.json(cachedUsers[idx]);
-    } else {
-      const newUser = { id, ...req.body };
-      cachedUsers.push(newUser);
-      io.emit('user:updated', newUser);
-      return res.json(newUser);
-    }
-  } catch (error: any) {
-    console.error(`[Server] Error updating user ${req.params.id}:`, error.message);
-    res.status(500).json({ error: error.message });
   }
 });
 
@@ -520,100 +428,91 @@ app.get('/api/categories', async (_req: Request, res: Response) => {
 });
 
 // ── Sessions (Protected) ──
-app.get('/api/sessions', requireAuth, async (_req: Request, res: Response) => {
+const sessionView = (session: Session, userId?: string): Session => {
+  const isParticipant = userId && (session.teacherId === userId || session.learnerId === userId);
+  const confirmed = ['accepted', 'awaiting_confirmation', 'completed', 'settled'].includes(session.status);
+  return isParticipant && confirmed ? session : { ...session, meetingLocationOrLink: undefined };
+};
+
+app.get('/api/sessions', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    if (isDBReady()) {
-      const sessions = await SessionModel.find().sort({ createdAt: -1 }).lean();
-      return res.json(sessions);
-    }
-    res.json(cachedSessions);
-  } catch (error: any) {
-    res.json(cachedSessions);
+    const userId = req.authUserId!;
+    const admin = isDBReady() && await UserModel.exists({ id: userId, role: 'admin' });
+    const filter = admin ? {} : { $or: [{ status: 'open' as const }, { teacherId: userId }, { learnerId: userId }] };
+    const sessions = isDBReady() ? await SessionModel.find(filter).sort({ createdAt: -1 }).lean<Session[]>() : [];
+    res.json(sessions.map((session) => sessionView(session, userId)));
+  } catch (error) {
+    sendCreditError(res, error);
   }
 });
 
-app.post('/api/sessions', requireAuth, async (req: Request, res: Response) => {
+const sendCreditError = (res: Response, error: unknown) => {
+  if (error instanceof CreditError) return res.status(error.status).json({ error: error.message });
+  console.error('[Wallet]', error);
+  return res.status(500).json({ error: 'Could not save the wallet update. Please try again.' });
+};
+
+const announceSession = ({ session, slot, notices }: { session: Session; slot?: Session; notices: Awaited<ReturnType<typeof performSessionAction>>['notices'] }, event: 'session:created' | 'session:updated') => {
+  if (slot) io.emit('session:updated', sessionView(slot));
+  if (session.status === 'open' || !session.learnerId) io.emit(event, sessionView(session));
+  else io.to(`user:${session.teacherId}`).to(`user:${session.learnerId}`).emit(event, sessionView(session, session.teacherId));
+  for (const notice of notices) io.to(`user:${notice.id}`).emit('wallet:updated', notice);
+};
+
+app.post('/api/sessions/hosted', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    let created = req.body;
-    if (isDBReady()) {
-      created = await SessionModel.create(req.body);
-    } else {
-      cachedSessions.unshift(req.body);
-    }
-
-    // Real-time notification: broadcast open hosted sessions to all students, or private sessions to participants
-    if (created.status === 'open') {
-      io.emit('session:created', created);
-    } else {
-      io.to(`user:${created.teacherId}`)
-        .to(`user:${created.learnerId}`)
-        .emit('session:created', created);
-    }
-
-    res.status(201).json(created);
-  } catch (error: any) {
-    res.status(400).json({ error: error.message });
+    const slots = (await publishHostedSession(req.authUserId!, req.body || {})).map((slot) => sessionView(slot));
+    for (const slot of slots) io.emit('session:created', slot);
+    res.status(201).json(slots);
+  } catch (error) {
+    sendCreditError(res, error);
   }
 });
 
-app.put('/api/sessions/:id', requireAuth, async (req: Request, res: Response) => {
+app.post('/api/sessions/:id/request', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    let updated: any = null;
-    if (isDBReady()) {
-      updated = await SessionModel.findOneAndUpdate(
-        { id: req.params.id },
-        { $set: req.body },
-        { returnDocument: 'after' }
-      ).lean();
-    } else {
-      const idx = cachedSessions.findIndex((s) => s.id === req.params.id);
-      if (idx !== -1) {
-        cachedSessions[idx] = { ...cachedSessions[idx], ...req.body };
-        updated = cachedSessions[idx];
-      }
-    }
-
-    if (!updated) {
-      return res.status(404).json({ error: 'Session not found' });
-    }
-
-    if (updated.status === 'open' || req.body.learnerId !== undefined || updated.status === 'cancelled') {
-      io.emit('session:updated', updated);
-    } else {
-      io.to(`user:${updated.teacherId}`)
-        .to(`user:${updated.learnerId}`)
-        .emit('session:updated', updated);
-    }
-
-    res.json(updated);
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    const result = await requestHostedSlot(req.params.id as string, req.authUserId!);
+    announceSession(result, 'session:created');
+    res.status(201).json({ session: sessionView(result.session), slot: sessionView(result.slot) });
+  } catch (error) {
+    sendCreditError(res, error);
   }
 });
 
-// ── Credit Transactions (Protected) ──
-app.get('/api/transactions', requireAuth, async (_req: Request, res: Response) => {
+app.post('/api/sessions', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    if (isDBReady()) {
-      const transactions = await TransactionModel.find().sort({ createdAt: -1 }).lean();
-      return res.json(transactions);
-    }
-    res.json(cachedTransactions);
-  } catch (error: any) {
-    res.json(cachedTransactions);
+    if (req.body?.status !== 'requested') throw new CreditError('Use the host form to publish available slots.', 400);
+    const result = await createCreditSession(req.authUserId!, req.body || {});
+    announceSession(result, 'session:created');
+    res.status(201).json(sessionView(result.session, req.authUserId));
+  } catch (error) {
+    sendCreditError(res, error);
   }
 });
 
-app.post('/api/transactions', requireAuth, async (req: Request, res: Response) => {
+app.put('/api/sessions/:id', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    if (isDBReady()) {
-      const newTx = await TransactionModel.create(req.body);
-      return res.status(201).json(newTx);
+    const action = req.body?.action;
+    const result = await performSessionAction(req.params.id as string, req.authUserId!, action);
+    announceSession(result, 'session:updated');
+    if (action === 'accept') {
+      io.to(`user:${result.session.teacherId}`).to(`user:${result.session.learnerId}`)
+        .emit('session:confirmed', sessionView(result.session));
     }
-    cachedTransactions.unshift(req.body);
-    res.status(201).json(req.body);
-  } catch (error: any) {
-    res.status(400).json({ error: error.message });
+    res.json({ session: sessionView(result.session, req.authUserId), slot: result.slot && sessionView(result.slot) });
+  } catch (error) {
+    sendCreditError(res, error);
+  }
+});
+
+app.get('/api/transactions', requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = req.authUserId!;
+  try {
+    if (!isDBReady()) throw new CreditError('The credit wallet is temporarily unavailable.', 503);
+    const entries = await listWalletEntries(id);
+    res.json(entries);
+  } catch (error) {
+    sendCreditError(res, error);
   }
 });
 
@@ -644,103 +543,61 @@ app.post('/api/reviews', requireAuth, async (req: Request, res: Response) => {
 });
 
 // ── Conversations & Messages (Protected) ──
-app.get('/api/conversations', requireAuth, async (_req: Request, res: Response) => {
+app.get('/api/conversations', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    if (isDBReady()) {
-      const conversations = await ConversationModel.find().sort({ lastMessageTimestamp: -1 }).lean();
-      return res.json(conversations);
-    }
-    res.json(cachedConversations);
-  } catch (error: any) {
-    res.json(cachedConversations);
-  }
-});
-
-app.post('/api/conversations', requireAuth, async (req: Request, res: Response) => {
-  try {
-    let conv = req.body;
-    if (isDBReady()) {
-      conv = await ConversationModel.findOneAndUpdate(
-        { id: req.body.id },
-        { $setOnInsert: req.body },
-        { upsert: true, new: true }
-      ).lean();
-    } else if (!cachedConversations.some((c) => c.id === req.body.id)) {
-      cachedConversations.unshift(req.body);
-    }
-    io.to(`user:${conv.participantId}`).emit('conversation:created', conv);
-    res.status(201).json(conv);
-  } catch (error: any) {
-    res.status(400).json({ error: error.message });
-  }
-});
-
-app.get('/api/messages', requireAuth, async (_req: Request, res: Response) => {
-  try {
-    if (isDBReady()) {
-      const allMessages = await MessageModel.find().sort({ createdAt: 1 }).lean();
-      const grouped: Record<string, any[]> = {};
-      for (const m of allMessages) {
-        if (!grouped[m.conversationId]) grouped[m.conversationId] = [];
-        grouped[m.conversationId].push(m);
-      }
-      return res.json(grouped);
-    }
-    res.json(cachedMessages);
-  } catch (error: any) {
-    res.json(cachedMessages);
-  }
-});
-
-app.get('/api/messages/:conversationId', requireAuth, async (req: Request, res: Response) => {
-  try {
-    if (isDBReady()) {
-      const messages = await MessageModel.find({ conversationId: req.params.conversationId }).sort({ createdAt: 1 }).lean();
-      return res.json(messages);
-    }
-    const msgs = cachedMessages[req.params.conversationId] || [];
-    res.json(msgs);
+    res.json(await listChats(req.authUserId!, cachedUsers));
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
 });
 
-app.post('/api/messages', requireAuth, async (req: Request, res: Response) => {
+app.post('/api/conversations', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    let msg = req.body;
-    if (isDBReady()) {
-      msg = await MessageModel.create(req.body);
-      await ConversationModel.findOneAndUpdate(
-        { id: req.body.conversationId },
-        {
-          $set: {
-            lastMessage: req.body.text,
-            lastMessageTimestamp: req.body.timestamp || new Date().toISOString(),
-          },
-        }
-      );
-    } else {
-      const convId = req.body.conversationId;
-      if (!cachedMessages[convId]) cachedMessages[convId] = [];
-      cachedMessages[convId].push(req.body);
-    }
+    const { senderView, peerView } = await createChat(req.authUserId!, req.body?.participantId, cachedUsers);
+    io.to(`user:${senderView.participantId}`).emit('conversation:created', peerView);
+    res.status(201).json(senderView);
+  } catch (error: any) {
+    res.status(400).json({ error: error.message });
+  }
+});
 
-    io.to(`conv:${msg.conversationId}`)
-      .to(`user:${msg.receiverId}`)
-      .to(`user:${msg.senderId}`)
-      .emit('message:receive', msg);
+app.get('/api/messages', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    res.json(await listChatMessages(req.authUserId!));
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
 
-    res.status(201).json(msg);
+app.get('/api/messages/:conversationId', requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = req.params.conversationId as string;
+  const userId = req.authUserId!;
+  const peerId = getChatPeerId(id, userId);
+  if (!peerId) return res.status(404).json({ error: 'Conversation not found.' });
+  try {
+    const messages = await listChatMessages(userId, peerId);
+    res.json(messages[id] || []);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/messages', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    res.status(201).json(await sendChatMessage(req.authUserId!, req.body));
   } catch (error: any) {
     res.status(400).json({ error: error.message });
   }
 });
 
 // ── Disputes (Protected) ──
-app.get('/api/disputes', requireAuth, async (_req: Request, res: Response) => {
+app.get('/api/disputes', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
     if (isDBReady()) {
-      const disputes = await DisputeModel.find().sort({ createdAt: -1 }).lean();
+      const id = req.authUserId!;
+      const isAdmin = await UserModel.exists({ id, role: 'admin' });
+      const filter = isAdmin ? {} : { $or: [{ reporterId: id }, { reportedUserId: id }] };
+      const disputes = await DisputeModel.find(filter).sort({ createdAt: -1 }).lean();
       return res.json(disputes);
     }
     res.json(cachedDisputes);
@@ -749,30 +606,22 @@ app.get('/api/disputes', requireAuth, async (_req: Request, res: Response) => {
   }
 });
 
-app.put('/api/disputes/:id', requireAuth, async (req: Request, res: Response) => {
+app.put('/api/disputes/:id', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    if (isDBReady()) {
-      const updated = await DisputeModel.findOneAndUpdate(
-        { id: req.params.id },
-        { $set: req.body },
-        { new: true }
-      ).lean();
-      return res.json(updated);
-    }
-    const idx = cachedDisputes.findIndex((d) => d.id === req.params.id);
-    if (idx !== -1) {
-      cachedDisputes[idx] = { ...cachedDisputes[idx], ...req.body };
-      return res.json(cachedDisputes[idx]);
-    }
-    res.status(404).json({ error: 'Dispute not found' });
-  } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    const { dispute, result } = await reviewCreditDispute(req.params.id as string, req.authUserId!, req.body?.action);
+    if (result) announceSession(result, 'session:updated');
+    res.json(dispute);
+  } catch (error) {
+    sendCreditError(res, error);
   }
 });
 
 // ── Seed Endpoint ──
-app.post('/api/seed', async (_req: Request, res: Response) => {
+app.post('/api/seed', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
+    if (!await UserModel.exists({ id: req.authUserId!, role: 'admin' })) {
+      return res.status(403).json({ error: 'Admin access required.' });
+    }
     if (!isDBReady()) {
       return res.status(503).json({ error: 'Database is still establishing connection' });
     }

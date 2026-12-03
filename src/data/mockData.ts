@@ -1,4 +1,4 @@
-import { User, Session, CreditTransaction, Conversation, Message, Review, DisputeReport } from '../types';
+import type { User, Session, CreditTransaction, Conversation, Message, Review, DisputeReport } from '../types';
 
 export const CURRENT_USER: User = {
   id: 'usr_current',
@@ -954,6 +954,7 @@ export const INITIAL_SESSIONS: Session[] = [
 export const INITIAL_TRANSACTIONS: CreditTransaction[] = [
   {
     id: 'tx_1',
+    userId: 'usr_current',
     date: 'Sep 15, 2024',
     type: 'starter',
     amount: 2,

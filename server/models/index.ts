@@ -56,6 +56,13 @@ const UserSchema = new Schema({
 // ── Session Schema ──
 const SessionSchema = new Schema({
   id: { type: String, required: true, unique: true },
+  hostedSeriesId: String,
+  hostedSlotId: String,
+  slotReserved: Boolean,
+  title: String,
+  description: String,
+  topics: { type: [String], default: undefined },
+  skillLevel: { type: String, enum: ['Beginner', 'Intermediate', 'Advanced'] },
   teacherId: { type: String, required: true },
   teacherName: { type: String, required: true },
   teacherAvatar: { type: String, default: '' },
@@ -66,6 +73,7 @@ const SessionSchema = new Schema({
   skillCategory: { type: String, required: true },
   scheduledDate: { type: String, required: true },
   scheduledTime: { type: String, required: true },
+  startsAt: String,
   durationMinutes: { type: Number, default: 30 },
   meetingMode: { type: String, enum: ['Online', 'On-Campus', 'Both'], default: 'Online' },
   meetingLocationOrLink: { type: String, default: '' },
@@ -74,18 +82,23 @@ const SessionSchema = new Schema({
     enum: ['open', 'requested', 'accepted', 'completed', 'awaiting_confirmation', 'settled', 'declined', 'cancelled'],
     default: 'requested'
   },
-  creditCost: { type: Number, default: 1 },
+  creditCost: { type: Number, default: 2 },
   creditHeld: { type: Boolean, default: false },
   teacherConfirmed: { type: Boolean, default: false },
   learnerConfirmed: { type: Boolean, default: false },
+  noShowReported: { type: Boolean, default: false },
   createdAt: { type: String, default: () => new Date().toISOString() },
   notes: { type: String, default: '' },
   learningGoal: { type: String, default: '' },
 }, { timestamps: true });
 
 // ── Credit Transaction Schema ──
+SessionSchema.index({ learnerId: 1 });
+SessionSchema.index({ teacherId: 1 });
+
 const TransactionSchema = new Schema({
   id: { type: String, required: true, unique: true },
+  userId: { type: String, index: true },
   date: { type: String, required: true },
   type: { type: String, enum: ['starter', 'held', 'released', 'refunded', 'earned'], required: true },
   sessionId: { type: String },
@@ -94,6 +107,8 @@ const TransactionSchema = new Schema({
   status: { type: String, enum: ['completed', 'pending', 'escrow'], default: 'completed' },
   description: { type: String, required: true },
 }, { timestamps: true });
+
+TransactionSchema.index({ sessionId: 1 });
 
 // ── Review Schema ──
 const ReviewSchema = new Schema({
@@ -112,6 +127,7 @@ const ReviewSchema = new Schema({
 // ── Conversation Schema ──
 const ConversationSchema = new Schema({
   id: { type: String, required: true, unique: true },
+  memberIds: { type: [String], default: undefined },
   participantId: { type: String, required: true },
   participantName: { type: String, required: true },
   participantAvatar: { type: String, default: '' },

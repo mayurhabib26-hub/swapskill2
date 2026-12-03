@@ -48,6 +48,7 @@ export const SmoothScroll: React.FC<SmoothScrollProps> = ({ children }) => {
 
     // Global smooth anchor link handling (#how-it-works, #why-used, etc.)
     const handleAnchorClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const target = (e.target as HTMLElement)?.closest('a');
       if (!target) return;
 

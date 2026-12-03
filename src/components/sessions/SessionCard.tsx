@@ -1,16 +1,16 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Session } from '../../types';
 import { useApp } from '../../context/AppContext';
 import { SessionStatusBadge } from './SessionStatusBadge';
+import { sessionCreditCost } from '../../lib/credits';
+import { hostedOfferingId, meetLink } from '../../lib/hostedSessions';
 import { ReviewDialog } from './ReviewDialog';
 import {
   Calendar,
   Clock,
   Video,
   MapPin,
-  CheckCircle2,
-  XCircle,
   MessageSquare,
   Star,
   ExternalLink,
@@ -29,8 +29,7 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
     declineSession,
     cancelSession,
     markSessionCompleted,
-    confirmSessionCompletion,
-    joinHostedSession,
+    reportNoShow,
     startOrGetConversation,
   } = useApp();
 
@@ -40,6 +39,13 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
   const isTeacher = session.teacherId === currentUser.id;
   const isLearner = session.learnerId === currentUser.id;
   const isOpenHosted = session.status === 'open';
+  const isActiveBooking = ['accepted', 'awaiting_confirmation', 'completed'].includes(session.status);
+  const hasConfirmed = isTeacher ? session.teacherConfirmed : session.learnerConfirmed;
+  const creditCost = session.creditHeld ? session.creditCost : sessionCreditCost(session.durationMinutes);
+  const startsAt = session.startsAt ? new Date(session.startsAt) : null;
+  const meeting = session.meetingMode === 'Online' && session.meetingLocationOrLink
+    ? meetLink(session.meetingLocationOrLink)
+    : undefined;
 
   const partnerId = isTeacher ? session.learnerId : session.teacherId;
   const hostUser = users.find((u) => u.id === session.teacherId);
@@ -65,9 +71,9 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
     ? 'Student / Learner'
     : 'Teacher / Mentor';
 
-  const handleMessagePartner = () => {
-    const convId = startOrGetConversation(partnerId);
-    navigate(`/messages?conv=${convId}`);
+  const handleMessagePartner = async () => {
+    const convId = await startOrGetConversation(partnerId);
+    if (convId) navigate(`/messages?conv=${convId}`);
   };
 
   return (
@@ -99,7 +105,7 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
                 </div>
                 <p className="text-xs text-[#64748B] truncate">
                   {isOpenHosted ? (isTeacher ? 'Hosting' : 'Hosted Session') : isTeacher ? 'Requested by' : 'Teaching'}:{' '}
-                  <span className="font-medium text-[#152238]">{session.skillName}</span>
+                  <span className="font-medium text-[#152238]">{session.title || session.skillName}</span>
                 </p>
               </div>
             </div>
@@ -113,11 +119,11 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 my-4 text-xs text-[#64748B]">
             <div className="flex items-center gap-2">
               <Calendar className="w-4 h-4 text-[#063F83] flex-shrink-0" />
-              <span>{session.scheduledDate}</span>
+              <span>{startsAt?.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) || session.scheduledDate}</span>
             </div>
             <div className="flex items-center gap-2">
               <Clock className="w-4 h-4 text-[#063F83] flex-shrink-0" />
-              <span>{session.scheduledTime} (30m)</span>
+              <span>{startsAt?.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) || session.scheduledTime} ({session.durationMinutes}m)</span>
             </div>
             <div className="flex items-center gap-2 col-span-2 sm:col-span-1">
               {session.meetingMode === 'Online' ? (
@@ -135,10 +141,12 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
           </div>
 
           {/* Learning Goal & Notes */}
-          {session.learningGoal && (
+          {(session.description || session.learningGoal) && (
             <div className="p-3 rounded-xl bg-[#F7FAF8] border border-[#E2EAE6] text-xs text-[#152238] mb-4">
-              <span className="font-semibold text-[#063F83] block mb-0.5">Session Goal:</span>
-              <p className="text-[#64748B] leading-relaxed break-words">{session.learningGoal}</p>
+              {(session.title || session.skillLevel) && <span className="font-semibold text-[#063F83] block mb-0.5">
+                {[session.skillName, session.skillLevel].filter(Boolean).join(' · ')}
+              </span>}
+              <p className="text-[#64748B] leading-relaxed break-words">{session.description || session.learningGoal}</p>
             </div>
           )}
 
@@ -147,34 +155,42 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
             <div className="p-2.5 rounded-xl bg-[#F0F5FA] border border-[#DDE9F4] text-xs text-[#063F83] flex items-center justify-between mb-4">
               <span className="flex items-center gap-1.5 font-medium">
                 <Sparkles className="w-4 h-4 text-[#16845B] flex-shrink-0" />
-                {isTeacher
-                  ? 'Live in Explore Skills — waiting for a student to join (+1 credit on completion).'
-                  : 'Open 30-min hosted slot — join now to reserve with 1 credit in escrow.'}
+                {session.slotReserved ? 'This slot is reserved.' : isTeacher
+                  ? `Open for requests. Earn ${creditCost} credits upon completion.`
+                  : `Request a time for ${creditCost} credits.`}
               </span>
             </div>
           )}
 
-          {session.status === 'accepted' && (
+          {session.creditHeld && (
             <div className="p-2.5 rounded-xl bg-[#EAF6F0] border border-[#C5E9DC] text-xs text-[#063F83] flex items-center justify-between mb-4">
               <span className="flex items-center gap-1.5 font-medium">
                 <ShieldCheck className="w-4 h-4 text-[#16845B]" />
-                1 credit held in escrow. Released upon mutual confirmation.
+                {session.creditCost} credits held in escrow.
               </span>
-              {session.meetingLocationOrLink && (
+              {isActiveBooking && (isTeacher || isLearner) && meeting && (
                 <a
-                  href={session.meetingLocationOrLink}
+                  href={meeting}
                   target="_blank"
                   rel="noreferrer"
                   className="font-bold underline text-[#063F83] hover:text-[#082B50] inline-flex items-center gap-1 text-[11px]"
                 >
-                  <span>Open Meet</span>
+                  <span>{isTeacher ? 'Start Google Meet' : 'Join Google Meet'}</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               )}
             </div>
           )}
 
-          {session.status === 'awaiting_confirmation' && (
+          {isActiveBooking && (isTeacher || isLearner) && session.meetingMode !== 'Online' && session.meetingLocationOrLink && (
+            <p className="mb-4 text-xs text-[#64748B]">{session.meetingLocationOrLink}</p>
+          )}
+
+          {session.noShowReported && (
+            <p className="mb-4 text-xs font-semibold text-amber-900">Teacher no-show reported. The credits remain held during review.</p>
+          )}
+
+          {session.status === 'awaiting_confirmation' && !session.noShowReported && (
             <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs text-purple-900 mb-4">
               <div className="font-bold flex items-center gap-1.5">
                 <Clock className="w-4 h-4 text-purple-600" />
@@ -210,7 +226,7 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
 
           <div className="flex items-center gap-2">
             {/* If Open Hosted Session */}
-            {isOpenHosted && isTeacher && (
+            {isOpenHosted && isTeacher && !session.slotReserved && (
               <button
                 onClick={() => cancelSession(session.id)}
                 className="px-3 py-1.5 rounded-lg text-xs font-bold text-rose-700 hover:bg-rose-50 transition-colors"
@@ -218,14 +234,14 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
                 Cancel Hosted Session
               </button>
             )}
-            {isOpenHosted && !isTeacher && (
-              <button
-                onClick={() => joinHostedSession(session.id)}
+            {isOpenHosted && !isTeacher && !session.slotReserved && (
+              <Link
+                to={`/peer/${session.teacherId}?offering=${encodeURIComponent(hostedOfferingId(session))}`}
                 className="px-4 py-1.5 rounded-lg text-xs font-bold text-white bg-[#16845B] hover:bg-[#126b4a] shadow-sm transition-all flex items-center gap-1.5"
               >
                 <Coins className="w-3.5 h-3.5 text-[#C5E9DC]" />
-                <span>Join Session (1 Credit)</span>
-              </button>
+                <span>View available times</span>
+              </Link>
             )}
 
             {/* If Incoming Request & Current User is Teacher */}
@@ -235,19 +251,20 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
                   onClick={() => declineSession(session.id)}
                   className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors"
                 >
-                  Decline
+                  Reject request
                 </button>
                 <button
                   onClick={() => acceptSession(session.id)}
                   className="px-4 py-1.5 rounded-lg text-xs font-bold text-white bg-[#063F83] hover:bg-[#082B50] shadow-sm transition-all"
                 >
-                  Accept & Hold 1 Credit
+                  Accept booking
                 </button>
               </>
             )}
 
-            {/* If Accepted: Mark completed or cancel */}
-            {session.status === 'accepted' && (
+            {/* Manage a booking or confirm completion */}
+            {((isActiveBooking && (isTeacher || isLearner) && !session.noShowReported) ||
+              (session.status === 'requested' && isLearner)) && (
               <>
                 <button
                   onClick={() => cancelSession(session.id)}
@@ -255,24 +272,23 @@ export const SessionCard: React.FC<{ session: Session }> = ({ session }) => {
                 >
                   Cancel
                 </button>
-                <button
+                {isActiveBooking && !hasConfirmed && <button
                   onClick={() => markSessionCompleted(session.id)}
                   className="px-4 py-1.5 rounded-lg text-xs font-bold text-white bg-[#16845B] hover:bg-[#126b4a] shadow-sm transition-all flex items-center gap-1.5"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  <span>Mark Completed</span>
-                </button>
+                  <span>Confirm completion</span>
+                </button>}
               </>
             )}
 
-            {/* If Awaiting Confirmation: Confirm & release escrow */}
-            {session.status === 'awaiting_confirmation' && (
+            {isLearner && isActiveBooking && session.creditHeld && !hasConfirmed && !session.noShowReported && (
               <button
-                onClick={() => confirmSessionCompletion(session.id)}
-                className="px-4 py-1.5 rounded-lg text-xs font-bold text-white bg-[#063F83] hover:bg-[#082B50] shadow-sm transition-all flex items-center gap-1.5"
+                onClick={() => reportNoShow(session.id)}
+                title="Available after the scheduled session ends"
+                className="px-3 py-1.5 rounded-lg text-xs font-bold text-amber-900 hover:bg-amber-50 transition-colors"
               >
-                <Coins className="w-3.5 h-3.5 text-[#C5E9DC]" />
-                <span>Confirm & Settle Credit</span>
+                Report teacher no-show
               </button>
             )}
 

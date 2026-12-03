@@ -14,6 +14,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { ExploreSkillsPage } from './pages/ExploreSkillsPage';
 import { PeerProfilePage } from './pages/PeerProfilePage';
 import { SessionsPage } from './pages/SessionsPage';
+import { HostSessionPage } from './pages/HostSessionPage';
 import { MessagesPage } from './pages/MessagesPage';
 import { CreditsPage } from './pages/CreditsPage';
 import { MyProfilePage } from './pages/MyProfilePage';
@@ -31,28 +32,29 @@ export function App() {
     <AppProvider>
       <BrowserRouter>
         <SmoothScroll>
-          {/* Spring-based kinetic reading progress bar */}
-          <ScrollProgress />
-
           {/* Reset scroll on route changes */}
           <ScrollToTop />
 
           <Routes>
             {/* Public Landing & Marketing */}
-            <Route path="/" element={<HomePage />} />
+            <Route path="/" element={<><ScrollProgress /><HomePage /></>} />
 
             {/* Public Authentication */}
             <Route path="/login" element={<LoginPage />} />
             <Route path="/signup" element={<SignupPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
 
+            <Route element={<ProtectedRoute allowGuest />}>
+              <Route path="/dashboard" element={<DashboardPage />} />
+            </Route>
+
             {/* Protected Student Platform (Auth Middleware Required) */}
             <Route element={<ProtectedRoute />}>
               <Route path="/onboarding" element={<OnboardingPage />} />
-              <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/explore" element={<ExploreSkillsPage />} />
               <Route path="/peer/:id" element={<PeerProfilePage />} />
               <Route path="/sessions" element={<SessionsPage />} />
+              <Route path="/host" element={<HostSessionPage />} />
               <Route path="/messages" element={<MessagesPage />} />
               <Route path="/credits" element={<CreditsPage />} />
               <Route path="/profile" element={<MyProfilePage />} />
