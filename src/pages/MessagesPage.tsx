@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } fro
 import { ArrowLeft, ArrowUpRight, Check, CheckCheck, MessageCircle, Search, Send, ShieldCheck } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
-import { useApp } from '../context/AppContext';
-import type { Conversation, Message } from '../types';
+import { useApp, type ChatMessage } from '../context/AppContext';
+import type { Conversation } from '../types';
 
 const desktopQuery = '(min-width: 1024px)';
 const subscribeToDesktopView = (listener: () => void) => {
@@ -12,7 +12,7 @@ const subscribeToDesktopView = (listener: () => void) => {
   return () => media.removeEventListener('change', listener);
 };
 const getDesktopView = () => window.matchMedia(desktopQuery).matches;
-const emptyMessages: Message[] = [];
+const emptyMessages: ChatMessage[] = [];
 
 function ChatAvatar({ conversation, size, online }: { conversation: Conversation; size: string; online?: boolean }) {
   const initials = conversation.participantName.trim().split(/\s+/).slice(0, 2)
@@ -30,7 +30,7 @@ function ChatAvatar({ conversation, size, online }: { conversation: Conversation
 
 function ChatThread({ conversation, history, draft, updateDraft }: {
   conversation: Conversation;
-  history: Message[];
+  history: ChatMessage[];
   draft: string;
   updateDraft: (text: string, replaceOnly?: string) => void;
 }) {
@@ -131,7 +131,7 @@ function ChatThread({ conversation, history, draft, updateDraft }: {
                   </p>
                   <div className="mt-1 flex items-center gap-1.5 px-1 text-xs text-[#51647B]">
                     <span>{message.timestamp}</span>
-                    {sent && <span role="img" aria-label={message.read ? 'Read' : 'Sent'} title={message.read ? 'Read' : 'Sent'}>
+                    {message.pending ? <span>Sending…</span> : sent && <span role="img" aria-label={message.read ? 'Read' : 'Sent'} title={message.read ? 'Read' : 'Sent'}>
                       <Receipt aria-hidden="true" className={`h-3.5 w-3.5 ${message.read ? 'text-[#137453]' : ''}`} />
                     </span>}
                   </div>
@@ -156,7 +156,7 @@ function ChatThread({ conversation, history, draft, updateDraft }: {
           <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[#137453]" />
           Use SwapSkill credits for lessons. Never pay outside the app.
         </p>
-        {!isSocketConnected && <p role="status" className="mx-auto mt-1 max-w-3xl text-xs text-amber-800">Live updates are temporarily unavailable.</p>}
+        {!isSocketConnected && <p role="status" className="mx-auto mt-1 max-w-3xl text-xs text-amber-800">Checking for new messages while live chat reconnects.</p>}
       </footer>
     </>
   );

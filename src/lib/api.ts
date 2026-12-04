@@ -191,19 +191,21 @@ export const api = {
     return res.json();
   },
 
-  getAllMessages: async (): Promise<Record<string, Message[]>> => {
-    const res = await fetch(`${API_BASE}/messages`, { headers: authHeaders() });
+  getAllMessages: async (signal?: AbortSignal): Promise<Record<string, Message[]>> => {
+    const res = await fetch(`${API_BASE}/messages`, { headers: authHeaders(), signal });
     if (!res.ok) throw new Error('Failed to fetch all messages');
     return res.json();
   },
 
   getMessages: async (conversationId: string): Promise<Message[]> => {
-    const res = await fetch(`${API_BASE}/messages/${conversationId}`, { headers: authHeaders() });
+    const res = await fetch(`${API_BASE}/messages/${encodeURIComponent(conversationId)}`, { headers: authHeaders() });
     if (!res.ok) throw new Error('Failed to fetch messages');
     return res.json();
   },
 
-  sendMessage: async (msg: Pick<Message, 'conversationId' | 'text' | 'timestamp'>): Promise<Message> => {
+  sendMessage: async (
+    msg: Pick<Message, 'conversationId' | 'text' | 'timestamp'> & { clientMessageId: string },
+  ): Promise<Message> => {
     const res = await fetch(`${API_BASE}/messages`, {
       method: 'POST',
       headers: authHeaders(true),

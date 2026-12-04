@@ -127,7 +127,7 @@ export const listChatMessages = async (userId: string, peerId?: string) => {
   return grouped;
 };
 
-export const saveChatMessage = async (userId: string, payload: Partial<Message>) => {
+export const saveChatMessage = async (userId: string, payload: Partial<Message> & { clientMessageId?: string }) => {
   requireChatDatabase();
   const id = payload?.conversationId;
   const peerId = id && getChatPeerId(id, userId);
@@ -137,8 +137,9 @@ export const saveChatMessage = async (userId: string, payload: Partial<Message>)
   const peerExists = await UserModel.exists({ id: peerId });
   if (!peerExists) throw new Error('Student profile not found.');
 
+  const clientId = payload.clientMessageId;
   const message: Message = {
-    id: `msg_${randomUUID()}`,
+    id: `msg_${typeof clientId === 'string' && /^[0-9a-f]{32}$/.test(clientId) ? clientId : randomUUID()}`,
     conversationId: id,
     senderId: userId,
     receiverId: peerId,

@@ -50,19 +50,11 @@ export interface TypingState {
 
 type HostSessionInput = HostedSessionInput & { addToProfileSkills?: boolean };
 type LiveProfile = Omit<User, 'email' | 'creditsAvailable' | 'creditsHeld'>;
+export type ChatMessage = Message & { pending?: boolean };
 
 function compareMessages(a: Message, b: Message) {
   const time = (message: Message) => Date.parse(message.createdAt || message.timestamp) || 0;
   return time(a) - time(b) || (a.orderKey || a.id).localeCompare(b.orderKey || b.id);
-}
-
-function mergeMessageHistory(previous: Message[], incoming: Message[]) {
-  const byId = new Map(previous.map((message) => [message.id, message]));
-  for (const message of incoming) {
-    const old = byId.get(message.id);
-    byId.set(message.id, old ? { ...old, ...message, read: old.read || message.read } : message);
-  }
-  return [...byId.values()].sort(compareMessages);
 }
 
 function applySnapshot<T extends { id: string }>(
@@ -87,7 +79,7 @@ interface AppContextType {
   sessions: Session[];
   transactions: CreditTransaction[];
   conversations: Conversation[];
-  messages: Record<string, Message[]>;
+  messages: Record<string, ChatMessage[]>;
   reviews: Review[];
   disputes: DisputeReport[];
   toasts: ToastMessage[];
@@ -133,6 +125,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [transactions, setTransactions] = useState<CreditTransaction[]>([]);
   const [threads, setConversations] = useState<Conversation[]>([]);
   const [messages, setMessages] = useState<Record<string, Message[]>>({});
+  const [pendingMessages, setPendingMessages] = useState<Record<string, ChatMessage>>({});
   const [reviews, setReviews] = useState<Review[]>([]);
   const [disputes, setDisputes] = useState<DisputeReport[]>([]);
 
@@ -148,7 +141,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   currentUserRef.current = currentUser;
 
   const activeConvRef = useRef<string | null>(null);
-  const receivedMessageIds = useRef(new Set<string>());
+  const messagesRef = useRef<Record<string, Message[]>>({});
+  const chatSnapshotReady = useRef(false);
+  const deferredReadReceipts = useRef(new Map<string, string>());
   const pendingReadIds = useRef(new Set<string>());
   const walletLoadVersion = useRef(0);
   const snapshotVersion = useRef(0);
@@ -169,6 +164,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const bLast = messages[b.id]?.at(-1);
     return aLast && bLast ? compareMessages(bLast, aLast) : Number(Boolean(bLast)) - Number(Boolean(aLast));
   }), [threads, messages, currentUser.id]);
+
+  const chatHistory = useMemo(() => {
+    const history: Record<string, ChatMessage[]> = { ...messages };
+    for (const message of Object.values(pendingMessages)) {
+      const thread = history[message.conversationId] || [];
+      if (!thread.some((saved) => saved.id === message.id)) {
+        history[message.conversationId] = [...thread, message];
+      }
+    }
+    return history;
+  }, [messages, pendingMessages]);
 
   const upsertSession = useCallback((session: Session) => {
     changes.current.sessions.set(session.id, ++changes.current.sequence);
@@ -205,7 +211,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const clearAccountData = useCallback(() => {
     activeConvRef.current = null;
-    receivedMessageIds.current.clear();
+    messagesRef.current = {};
+    chatSnapshotReady.current = false;
+    deferredReadReceipts.current.clear();
     pendingReadIds.current.clear();
     changes.current.users.clear();
     changes.current.sessions.clear();
@@ -215,6 +223,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTransactions([]);
     setConversations([]);
     setMessages({});
+    setPendingMessages({});
     setReviews([]);
     setDisputes([]);
     setToasts([]);
@@ -233,6 +242,67 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       removeToast(id);
     }, 4500);
   }, [removeToast]);
+
+  const mergeMessages = useCallback((incoming: Record<string, Message[]>, userId: string, notify: boolean) => {
+    const previous = messagesRef.current;
+    const next = { ...previous };
+    const newThreads: Conversation[] = [];
+    const notifications: Message[] = [];
+    let changed = false;
+
+    for (const [id, history] of Object.entries(incoming)) {
+      const byId = new Map(previous[id]?.map((message) => [message.id, message]));
+      let threadChanged = false;
+      for (const message of history) {
+        if (message.senderId !== userId && message.receiverId !== userId) continue;
+        const old = byId.get(message.id);
+        const read = message.read || deferredReadReceipts.current.get(message.id) === message.receiverId;
+        deferredReadReceipts.current.delete(message.id);
+        if (old && (old.read || !read)) continue;
+        byId.set(message.id, { ...message, read });
+        threadChanged = true;
+
+        const viewing = activeConvRef.current === id && document.visibilityState === 'visible';
+        if (!old && notify && !read && !viewing && message.receiverId === userId) notifications.push(message);
+      }
+      if (!threadChanged) continue;
+
+      changed = true;
+      next[id] = [...byId.values()].sort(compareMessages);
+      if (!previous[id]?.length) {
+        const latest = next[id].at(-1)!;
+        newThreads.push({
+          id,
+          participantId: latest.senderId === userId ? latest.receiverId : latest.senderId,
+          participantName: 'Peer',
+          participantAvatar: '',
+          participantMajor: 'Student',
+          participantSkill: 'Skill Exchange',
+          lastMessage: latest.text,
+          lastMessageTimestamp: latest.timestamp,
+          unreadCount: 0,
+        });
+      }
+    }
+
+    if (changed) {
+      messagesRef.current = next;
+      setMessages(next);
+    }
+    if (newThreads.length) setConversations((threads) => {
+      const existing = new Set(threads.map(({ id }) => id));
+      return [...newThreads.filter(({ id }) => !existing.has(id)), ...threads];
+    });
+    if (notifications.length && getNotificationPreferences(userId).messages) {
+      if (notifications.length === 1) addToast('New message', notifications[0].text.slice(0, 80), 'info');
+      else addToast('New messages', `${notifications.length} unread messages`, 'info');
+    }
+  }, [addToast]);
+
+  const mergeChatSnapshot = useCallback((history: Record<string, Message[]>, userId: string) => {
+    mergeMessages(history, userId, chatSnapshotReady.current);
+    chatSnapshotReady.current = true;
+  }, [mergeMessages]);
 
   const loadFromMongoDB = useCallback(async (): Promise<boolean> => {
     const token = getAuthToken();
@@ -259,9 +329,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       // Verify existing auth token against database
+      let userId: string;
       try {
         const me = await api.getMe();
         if (!isCurrent()) return true;
+        userId = me.user.id;
         setCurrentUser((previous) => {
           if (previous.id !== me.user.id) return me.user;
           const profile = (changes.current.users.get(me.user.id) ?? 0) > since ? previous : me.user;
@@ -298,13 +370,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const loaded = new Set(cList.map((thread) => thread.id));
         return [...cList, ...prev.filter((thread) => !loaded.has(thread.id))];
       });
-      if (mMap) setMessages((prev) => {
-        const merged = { ...prev, ...mMap };
-        for (const [id, history] of Object.entries(mMap)) {
-          merged[id] = mergeMessageHistory(prev[id] || [], history);
-        }
-        return merged;
-      });
+      if (mMap) mergeChatSnapshot(mMap, userId);
       if (rList) setReviews(rList);
       if (dList) setDisputes(dList);
       setIsDbLoading(false);
@@ -318,7 +384,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsAuthChecking(false);
       return false;
     }
-  }, [clearAccountData]);
+  }, [clearAccountData, mergeChatSnapshot]);
 
   // Remove stale legacy mock-data localStorage caches & fetch live state from MongoDB
   useEffect(() => {
@@ -363,47 +429,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const recordMessage = useCallback((message: Message) => {
     const userId = currentUserRef.current.id;
-    if (!userId || (message.senderId !== userId && message.receiverId !== userId)) return;
-    if (receivedMessageIds.current.has(message.id)) return;
-    receivedMessageIds.current.add(message.id);
-
-    const id = message.conversationId;
-    const isIncoming = message.receiverId === userId;
-    const isViewing = activeConvRef.current === id && document.visibilityState === 'visible';
-    setMessages((prev) => {
-      const list = prev[id] || [];
-      return { ...prev, [id]: mergeMessageHistory(list, [message]) };
-    });
-    setConversations((prev) => {
-      const existing = prev.find((conv) => conv.id === id);
-      const conversation: Conversation = existing || {
-        id,
-        participantId: isIncoming ? message.senderId : message.receiverId,
-        participantName: 'Peer',
-        participantAvatar: '',
-        participantMajor: 'Student',
-        participantSkill: 'Skill Exchange',
-        lastMessage: '',
-        lastMessageTimestamp: '',
-        unreadCount: 0,
-      };
-      return existing ? prev : [conversation, ...prev];
-    });
-
-    if (isIncoming && !message.read && !isViewing && getNotificationPreferences(userId).messages) {
-      addToast('New message', message.text.slice(0, 80), 'info');
-    }
-  }, [addToast]);
+    if (userId) mergeMessages({ [message.conversationId]: [message] }, userId, true);
+  }, [mergeMessages]);
 
   const applyReadReceipt = useCallback(({ conversationId, readerId, messageIds }: MessageReceipt) => {
-    const ids = new Set(messageIds);
-    setMessages((prev) => {
-      const list = prev[conversationId];
-      if (!list?.some((message) => !message.read && message.receiverId === readerId && ids.has(message.id))) return prev;
-      return { ...prev, [conversationId]: list.map((message) => message.receiverId === readerId && ids.has(message.id)
-        ? { ...message, read: true } : message) };
-    });
-  }, []);
+    const userId = currentUserRef.current.id;
+    if (!userId) return;
+    const byId = new Map(messagesRef.current[conversationId]?.map((message) => [message.id, message]));
+    const confirmed: Message[] = [];
+    for (const id of messageIds) {
+      const message = byId.get(id);
+      if (!message) deferredReadReceipts.current.set(id, readerId);
+      else if (!message.read && message.receiverId === readerId) confirmed.push({ ...message, read: true });
+    }
+    if (confirmed.length) mergeMessages({ [conversationId]: confirmed }, userId, false);
+  }, [mergeMessages]);
 
   // Wire Socket.IO real-time event listeners
   useEffect(() => {
@@ -566,6 +606,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       document.removeEventListener('visibilitychange', recover);
     };
   }, [currentUser.id, isSocketConnected, loadFromMongoDB]);
+
+  useEffect(() => {
+    const userId = currentUser.id;
+    const token = getAuthToken();
+    if (!userId || !token) return;
+
+    const controller = new AbortController();
+    let syncing = false;
+    const syncChat = async () => {
+      if (syncing || !navigator.onLine || document.visibilityState !== 'visible' || getAuthToken() !== token) return;
+      syncing = true;
+      try {
+        const history = await api.getAllMessages(AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]));
+        if (!controller.signal.aborted && getAuthToken() === token) mergeChatSnapshot(history, userId);
+      } catch {
+        // Retry on the next poll or when the live connection comes back.
+      } finally {
+        syncing = false;
+      }
+    };
+    const poll = () => {
+      if (!socket.connected) void syncChat();
+    };
+    const timer = window.setInterval(poll, 3_000);
+    window.addEventListener('online', syncChat);
+    document.addEventListener('visibilitychange', syncChat);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('online', syncChat);
+      document.removeEventListener('visibilitychange', syncChat);
+    };
+  }, [currentUser.id, mergeChatSnapshot]);
 
   // Persist active user ID only (all records live in MongoDB)
   useEffect(() => {
@@ -764,16 +837,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // 8. Real-Time Chat & Messaging via Socket.IO
   const joinConversation = useCallback((conversationId: string) => {
     const token = getAuthToken();
-    if (!conversationId || !token) return;
+    const userId = currentUserRef.current.id;
+    if (!conversationId || !token || !userId) return;
     activeConvRef.current = conversationId;
     if (socket.connected) socket.emit('conversation:join', conversationId);
     void api.getMessages(conversationId).then((history) => {
       if (getAuthToken() !== token) return;
-      setMessages((previous) => ({
-        ...previous, [conversationId]: mergeMessageHistory(previous[conversationId] || [], history),
-      }));
+      mergeMessages({ [conversationId]: history }, userId, false);
     }).catch(() => {});
-  }, []);
+  }, [mergeMessages]);
 
   const leaveConversation = useCallback((conversationId: string) => {
     if (!conversationId) return;
@@ -806,17 +878,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const sendMessage = async (conversationId: string, text: string) => {
     const token = getAuthToken();
-    if (!token) return false;
+    const senderId = currentUserRef.current.id;
+    const receiverId = conversations.find((conversation) => conversation.id === conversationId)?.participantId;
+    if (!token || !senderId || !receiverId) return false;
+
+    const clientMessageId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+      byte.toString(16).padStart(2, '0')).join('');
+    const id = `msg_${clientMessageId}`;
+    const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    setPendingMessages((previous) => ({
+      ...previous,
+      [id]: { id, conversationId, senderId, receiverId, text, timestamp, read: false, pending: true },
+    }));
     emitTyping(conversationId, false);
     try {
-      const payload = { conversationId, text, timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
-      const message = await api.sendMessage(payload);
+      const message = await api.sendMessage({ conversationId, text, timestamp, clientMessageId });
       if (getAuthToken() !== token) return false;
       recordMessage(message);
       return true;
     } catch (error) {
+      if (getAuthToken() !== token) return false;
+      if (messagesRef.current[conversationId]?.some((message) => message.id === id)) return true;
       addToast('Could not send message', error instanceof Error ? error.message : 'Please try again.', 'error');
       return false;
+    } finally {
+      setPendingMessages((previous) => {
+        if (!previous[id]) return previous;
+        const next = { ...previous };
+        delete next[id];
+        return next;
+      });
     }
   };
 
@@ -853,7 +944,7 @@ const resolveDispute = async (disputeId: string, action: 'resolve' | 'refund' | 
         sessions,
         transactions,
         conversations,
-        messages,
+        messages: chatHistory,
         reviews,
         disputes,
         toasts,

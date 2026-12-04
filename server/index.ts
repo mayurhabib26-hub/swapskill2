@@ -158,7 +158,7 @@ const liveProfile = (user: User) => {
   return profile;
 };
 
-const sendChatMessage = async (userId: string, payload: Partial<Message>) => {
+const sendChatMessage = async (userId: string, payload: Parameters<typeof saveChatMessage>[1]) => {
   const message = await saveChatMessage(userId, payload);
   io.to(`chat:${message.conversationId}`).to(`user:${message.senderId}`).to(`user:${message.receiverId}`)
     .emit('message:receive', message);
