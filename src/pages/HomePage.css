@@ -8,9 +8,38 @@
   --white: #fff;
   --sans: 'Inter', system-ui, sans-serif;
   --serif: Georgia, 'Times New Roman', serif;
+  position: relative;
+  isolation: isolate;
   background: var(--paper);
   color: var(--ink);
   font-family: var(--sans);
+}
+
+.landing-bg-media {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.landing-bg-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.landing-bg-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(248, 247, 242, 0.72);
+}
+
+.landing-page > main,
+.landing-page > footer {
+  position: relative;
+  z-index: 1;
 }
 
 .landing-page ::selection { background: #dce4ff; color: #1727ab; }

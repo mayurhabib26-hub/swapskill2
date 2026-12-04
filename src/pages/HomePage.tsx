@@ -281,6 +281,18 @@ export function HomePage() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="landing-page">
+        <div className="landing-bg-media" aria-hidden="true">
+          <video
+            className="landing-bg-video"
+            src="/motionsites-background-d8b9a42e.mp4"
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="auto"
+          />
+          <div className="landing-bg-scrim" />
+        </div>
         <a className="landing-skip" href="#landing-main" onClick={() => document.getElementById('landing-main')?.focus({ preventScroll: true })}>Skip to content</a>
         <Header links={navigation} signedIn={isAuthenticated} />
         <main id="landing-main" tabIndex={-1}>
