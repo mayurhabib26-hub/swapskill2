@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'framer-motion';
 import {
-  Aperture, ArrowLeftRight, AudioLines, BookOpen, Clock3, Code2, Coins, Compass,
+  Aperture, ArrowLeftRight, ArrowUpRight, AudioLines, BookOpen, Clock3, Code2, Coins, Compass,
   GraduationCap, Languages, MonitorPlay, Palette, Plus, Sparkles, Video,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -97,26 +97,29 @@ function HowItWorks() {
         <p>One student shares what they know. Another gets the help they need.</p>
       </Reveal>
       <div className="landing-steps">
-        <Reveal className="landing-step" delay={0.03}>
+        <Reveal className="landing-step landing-step-teach" delay={0.03}>
+          <div className="landing-step-meta"><span>01 / Share</span><span className="landing-step-meta-line" /></div>
           <div className="landing-step-art landing-step-teach" aria-hidden="true">
-            <span className="landing-step-orbit" />
-            <span className="landing-step-symbol"><Video size={38} strokeWidth={1.6} /></span>
+            <span className="landing-step-video"><Video size={42} strokeWidth={1.5} /><span>YOUR SKILL</span></span>
+            <span className="landing-step-art-note"><span className="landing-step-live-dot" /> Live one-on-one</span>
           </div>
           <h3>Teach a skill</h3>
           <p>Pick a topic you know and host a one-on-one session.</p>
         </Reveal>
-        <Reveal className="landing-step" delay={0.09}>
+        <Reveal className="landing-step landing-step-earn" delay={0.09}>
+          <div className="landing-step-meta"><span>02 / Earn</span><span className="landing-step-meta-line" /></div>
           <div className="landing-step-art landing-step-earn" aria-hidden="true">
-            <span className="landing-step-orbit" />
-            <span className="landing-step-symbol"><Coins size={38} strokeWidth={1.6} /></span>
+            <span className="landing-step-credit"><Coins size={27} strokeWidth={1.5} /><strong>+{sessionCreditCost(30)}</strong><small>CREDITS EARNED</small></span>
+            <span className="landing-step-credit-orbit landing-step-credit-orbit-one" />
+            <span className="landing-step-credit-orbit landing-step-credit-orbit-two" />
           </div>
           <h3>Earn credits</h3>
           <p>Get {sessionCreditCost(30)} credits for every 30 minutes you teach.</p>
         </Reveal>
-        <Reveal className="landing-step" delay={0.15}>
+        <Reveal className="landing-step landing-step-learn" delay={0.15}>
+          <div className="landing-step-meta"><span>03 / Grow</span><span className="landing-step-meta-line" /></div>
           <div className="landing-step-art landing-step-learn" aria-hidden="true">
-            <span className="landing-step-orbit" />
-            <span className="landing-step-symbol"><Compass size={38} strokeWidth={1.6} /></span>
+            <span className="landing-step-skill"><span><Compass size={27} strokeWidth={1.5} /></span><strong>Your next skill</strong><small>Learn from another student <ArrowUpRight size={15} /></small></span>
           </div>
           <h3>Learn something new</h3>
           <p>Use those credits to book time with a student who can help.</p>
@@ -272,8 +275,8 @@ function Faq() {
 
 export function HomePage() {
   const { isAuthenticated } = useApp();
-  const joinTo = isAuthenticated ? '/dashboard' : '/signup';
-  const joinLabel = isAuthenticated ? 'Go to dashboard' : 'Start swapping';
+  const joinTo = '/dashboard';
+  const joinLabel = 'Get started';
 
   return (
     <MotionConfig reducedMotion="user">
@@ -306,11 +309,33 @@ export function HomePage() {
         </main>
         <footer className="landing-footer">
           <div className="landing-wrap">
-            <Logo size="sm" />
-            <nav aria-label="Footer navigation">
-              {navigation.map(({ label, href }) => <a key={href} href={href}>{label}</a>)}
-            </nav>
-            <small>© {new Date().getFullYear()} SwapSkill</small>
+            <Reveal className="landing-footer-top">
+              <div className="landing-footer-brand">
+                <Logo variant="white" size="md" />
+                <p>A skill to share.<br />A world to learn.</p>
+                <span>Student to student. One swap at a time.</span>
+              </div>
+              <nav className="landing-footer-links" aria-label="Discover SwapSkill">
+                <h2>Discover</h2>
+                {navigation.map(({ label, href }) => <a key={href} href={href}>{label}</a>)}
+              </nav>
+              <nav className="landing-footer-links" aria-label="Your SwapSkill space">
+                <h2>Your space</h2>
+                <Link to="/dashboard">Dashboard <ArrowUpRight size={15} aria-hidden="true" /></Link>
+                <Link to="/explore">Find a session</Link>
+                <Link to="/host">Host a session</Link>
+                <Link to="/sessions">My sessions</Link>
+              </nav>
+            </Reveal>
+            <Reveal className="landing-footer-statement">
+              <p>Stay curious<span>.</span></p>
+              <span className="landing-footer-emblem" aria-hidden="true"><ArrowLeftRight strokeWidth={1.4} /></span>
+            </Reveal>
+            <div className="landing-footer-bottom">
+              <small>© {new Date().getFullYear()} SwapSkill</small>
+              <p><Sparkles size={14} aria-hidden="true" /> Built for learning together.</p>
+              <span className="landing-footer-note">Skills are better shared.</span>
+            </div>
           </div>
         </footer>
       </div>

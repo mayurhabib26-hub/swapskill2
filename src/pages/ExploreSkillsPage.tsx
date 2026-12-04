@@ -1,20 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { CalendarDays, Search, SlidersHorizontal, Users } from 'lucide-react';
+import { CalendarDays, Search, SlidersHorizontal } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
 import { OpenSessionCard } from '../components/skills/OpenSessionCard';
-import { PeerCard } from '../components/skills/PeerCard';
 import { useApp } from '../context/AppContext';
 import { SKILL_CATEGORIES } from '../data/mockData';
 import { HOST_LEVELS, hostedOfferingId, isAvailableSlot } from '../lib/hostedSessions';
 import type { Session } from '../types';
 
 const selectClass = 'w-full rounded-xl border border-[#C9DCD3] bg-white px-3 py-2.5 text-sm text-[#152238] focus:outline-none focus:ring-2 focus:ring-[#137453]';
-
-const tabOptions = [
-  { id: 'sessions', label: 'Sessions', Icon: CalendarDays },
-  { id: 'mentors', label: 'Mentors', Icon: Users },
-] as const;
 
 const levels = [...HOST_LEVELS, 'Expert'];
 
@@ -24,16 +18,14 @@ export function ExploreSkillsPage() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const resultsRef = useRef<HTMLElement>(null);
 
-  const view = params.get('view') === 'mentors' ? 'mentors' : 'sessions';
   const search = params.get('search') || '';
   const query = search.trim().toLowerCase();
   const category = params.get('category') || '';
   const level = params.get('level') || '';
   const format = params.get('format') || '';
-  const sort = params.get('sort') || '';
   const publishedId = params.get('published');
 
-  const advancedCount = [level, format, view === 'mentors' && sort].filter(Boolean).length;
+  const advancedCount = [level, format].filter(Boolean).length;
   const hasFilters = Boolean(query || category || advancedCount);
   const matchesText = (...values: (string | undefined)[]) =>
     !query || values.some((value) => value?.toLowerCase().includes(query));
@@ -46,7 +38,6 @@ export function ExploreSkillsPage() {
     matchesText(session.title, session.skillName, session.teacherName, session.description, session.learningGoal, ...(session.topics || []));
 
   const byOffering = new Map<string, { session: Session; slotCount: number }>();
-  const mentorSlots = new Map<string, Session[]>();
   const profiles = new Map(users.map((user) => [user.id, user]));
   const available = sessions.filter((session) => isAvailableSlot(session))
     .sort((a, b) => (a.startsAt || '').localeCompare(b.startsAt || ''));
@@ -58,31 +49,10 @@ export function ExploreSkillsPage() {
     const listing = byOffering.get(id);
     if (listing) listing.slotCount += 1;
     else byOffering.set(id, { session, slotCount: 1 });
-
-    const hosted = mentorSlots.get(session.teacherId);
-    if (hosted) hosted.push(session);
-    else mentorSlots.set(session.teacherId, [session]);
   }
 
   const listings = [...byOffering.entries()].sort(([a], [b]) => Number(b === publishedId) - Number(a === publishedId));
-  const mentors = users.flatMap((peer) => {
-    if (peer.id === currentUser.id) return [];
-    const identityMatches = matchesText(peer.name, peer.major, peer.university);
-    const canTeachInFormat = !format || peer.availability.some((slot) => matchesFormat(slot.mode));
-    const teaching = canTeachInFormat ? peer.skillsTeaching.filter((skill) =>
-      matchesCategory(skill.category) && (!level || skill.proficiency === level) &&
-      (identityMatches || matchesText(skill.skillName, skill.description)),
-    ) : [];
-    const hosted = mentorSlots.get(peer.id) || [];
-    const skills = [...new Set([...teaching.map((skill) => skill.skillName), ...hosted.map((slot) => slot.skillName)])];
-    return skills.length ? [{ peer, skills, taught: peer.skillsTeaching.reduce((sum, skill) => sum + skill.sessionCount, 0) }] : [];
-  }).sort((a, b) => {
-    if (sort === 'rating') return b.peer.rating - a.peer.rating || b.peer.reviewCount - a.peer.reviewCount;
-    if (sort === 'taught') return b.taught - a.taught;
-    return 0;
-  });
-
-  const publishedVisible = Boolean(publishedId && view === 'sessions' && byOffering.has(publishedId));
+  const publishedVisible = Boolean(publishedId && byOffering.has(publishedId));
   useEffect(() => {
     if (!publishedVisible) return;
     const frame = requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ block: 'start' }));
@@ -91,14 +61,16 @@ export function ExploreSkillsPage() {
 
   const change = (key: string, value: string) => {
     const next = new URLSearchParams(params);
+    next.delete('view');
+    next.delete('sort');
     if (value) next.set(key, value);
     else next.delete(key);
     next.delete('published');
-    setParams(next, { replace: key !== 'view' });
+    setParams(next, { replace: true });
   };
 
-  const reset = () => setParams(view === 'mentors' ? { view } : {}, { replace: true });
-  const count = view === 'sessions' ? listings.length : mentors.length;
+  const reset = () => setParams({}, { replace: true });
+  const count = listings.length;
   const loading = isDbLoading && count === 0;
 
   return (
@@ -108,12 +80,12 @@ export function ExploreSkillsPage() {
           <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-40 hidden h-[27rem] w-[27rem] rounded-full border-[28px] border-[#BBDAC9]/45 ring-[2.5rem] ring-[#DEEBF3]/60 md:block" />
           <div className="relative">
             <h1 className="font-heading text-3xl font-extrabold tracking-tight text-[#152238] sm:text-4xl">Explore Skills</h1>
-            <p className="mt-2 text-sm text-[#435970] sm:text-base">Find a session or a student mentor.</p>
+            <p className="mt-2 text-sm text-[#435970] sm:text-base">Find and book a session to learn a new skill.</p>
 
             <div className="mt-5 grid grid-cols-[minmax(0,1fr)_auto] gap-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_auto]">
               <div className="relative col-span-2 sm:col-span-1">
                 <Search aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#137453]" />
-                <input type="search" aria-label="Search skills and mentors" placeholder="Search a skill or mentor"
+                <input type="search" aria-label="Search skills and sessions" placeholder="Search a skill or session"
                   value={search} onChange={(event) => change('search', event.target.value)}
                   className="w-full rounded-xl border border-[#C9DCD3] bg-white py-2.5 pl-10 pr-3 text-sm text-[#152238] placeholder:text-[#66788A] focus:outline-none focus:ring-2 focus:ring-[#137453]" />
               </div>
@@ -129,7 +101,7 @@ export function ExploreSkillsPage() {
             </div>
 
             <div id="explore-filters" hidden={!filtersOpen} className="mt-3 rounded-xl border border-[#D5E6DE] bg-white/75 p-3">
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid gap-3 sm:grid-cols-2">
                 <label className="space-y-1 text-xs font-semibold text-[#28445D]">
                   <span>Level</span>
                   <select className={selectClass} value={level} onChange={(event) => change('level', event.target.value)}>
@@ -145,56 +117,33 @@ export function ExploreSkillsPage() {
                     <option value="On-Campus">On campus</option>
                   </select>
                 </label>
-                {view === 'mentors' && <label className="space-y-1 text-xs font-semibold text-[#28445D]">
-                  <span>Sort mentors by</span>
-                  <select className={selectClass} value={sort} onChange={(event) => change('sort', event.target.value)}>
-                    <option value="">Recommended</option>
-                    <option value="rating">Highest rated</option>
-                    <option value="taught">Most sessions taught</option>
-                  </select>
-                </label>}
               </div>
             </div>
           </div>
         </section>
 
-        <section ref={resultsRef} aria-label={view === 'sessions' ? 'Open sessions' : 'Mentors'} className="scroll-mt-20 space-y-4">
+        <section ref={resultsRef} aria-label="Open sessions" className="scroll-mt-20 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DCE9E3]">
-            <div role="group" aria-label="Explore results" className="flex gap-4 sm:gap-6">
-              {tabOptions.map(({ id, label, Icon }) => (
-                <button key={id} type="button" aria-pressed={view === id}
-                  onClick={() => change('view', id === 'sessions' ? '' : id)}
-                  className={`inline-flex items-center gap-2 border-b-2 px-1 pb-3 text-sm font-bold transition-colors ${
-                    view === id ? 'border-[#137453] text-[#0C5B41]' : 'border-transparent text-[#51647B] hover:text-[#152238]'
-                  }`}>
-                  <Icon aria-hidden="true" className="h-4 w-4" />{label}
-                </button>
-              ))}
-            </div>
+            <h2 className="inline-flex items-center gap-2 px-1 pb-3 text-sm font-bold text-[#0C5B41]">
+              <CalendarDays aria-hidden="true" className="h-4 w-4" />Sessions
+            </h2>
             {hasFilters && <button type="button" onClick={reset} className="pb-3 text-xs font-bold text-[#063F83] hover:underline">Clear filters</button>}
           </div>
 
           {loading ? (
-            <p role="status" className="py-6 text-sm text-[#51647B]">Loading {view}…</p>
+            <p role="status" className="py-6 text-sm text-[#51647B]">Loading sessions…</p>
           ) : count === 0 ? (
             <div className="rounded-2xl border border-dashed border-[#C8DAD1] bg-white/70 p-8 text-center">
               <Search aria-hidden="true" className="mx-auto mb-3 h-5 w-5 text-[#137453]" />
               <h2 className="font-heading text-base font-extrabold text-[#152238]">
-                {view === 'sessions' ? 'No open sessions found' : 'No mentors found'}
+                No open sessions found
               </h2>
-              {view === 'sessions' && mentors.length > 0 && (
-                <button type="button" onClick={() => change('view', 'mentors')} className="mt-3 text-sm font-bold text-[#063F83] hover:underline">See mentors</button>
-              )}
             </div>
-          ) : view === 'sessions' ? (
+          ) : (
             <div className="grid gap-4 md:grid-cols-2">
               {listings.map(([id, { session, slotCount }]) => (
                 <OpenSessionCard key={id} session={session} slotCount={slotCount} owned={session.teacherId === currentUser.id} />
               ))}
-            </div>
-          ) : (
-            <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
-              {mentors.map(({ peer, skills }) => <PeerCard key={peer.id} peer={peer} skills={skills} />)}
             </div>
           )}
         </section>
