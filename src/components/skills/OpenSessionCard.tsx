@@ -21,13 +21,24 @@ export function OpenSessionCard({ session, slotCount, owned, teachingSkill, affi
           <p className="break-words text-xs font-semibold text-[#137453]">{session.skillCategory}</p>
           {owned && <span className="rounded-full bg-[#EAF3EF] px-2.5 py-1 text-xs font-semibold text-[#0C5B41]">Your session</span>}
         </div>
-        <h2 className="mt-2 break-words font-heading text-lg font-extrabold leading-snug text-[#152238] sm:text-xl">{title}</h2>
-        {session.title && session.skillName !== session.title && (
-          <p className="mt-1 break-words text-sm text-[#51647B]">{session.skillName}</p>
-        )}
-        {(session.description || session.learningGoal) && (
-          <p className="mt-3 line-clamp-2 break-words text-sm leading-relaxed text-[#51647B]">{session.description || session.learningGoal}</p>
-        )}
+        <p className="mt-4 text-[11px] font-bold uppercase tracking-wider text-[#65788A]">Session title</p>
+        <h2 className="mt-1 break-words font-heading text-lg font-extrabold leading-snug text-[#152238] sm:text-xl">{title}</h2>
+        <dl className="mt-4 space-y-3">
+          <div className="rounded-xl border border-[#D7E9DF] bg-[#F3F8F5] px-3.5 py-3">
+            <dt className="text-[11px] font-bold uppercase tracking-wider text-[#0C5B41]">Skill taught</dt>
+            <dd className="mt-1 break-words text-sm font-semibold text-[#152238]">{session.skillName}</dd>
+          </div>
+          {(session.description || session.learningGoal) && (
+            <div className="px-0.5">
+              <dt className="text-[11px] font-bold uppercase tracking-wider text-[#65788A]">
+                {session.description ? 'Description' : 'Learning goal'}
+              </dt>
+              <dd className="mt-1 line-clamp-2 break-words text-sm leading-relaxed text-[#51647B]">
+                {session.description || session.learningGoal}
+              </dd>
+            </div>
+          )}
+        </dl>
 
         <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-xs font-semibold text-[#28445D]">
           <span className="inline-flex items-center gap-1.5"><Clock aria-hidden="true" className="h-4 w-4 text-[#137453]" />{session.durationMinutes} min</span>
