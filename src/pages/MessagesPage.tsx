@@ -14,7 +14,7 @@ const subscribeToDesktopView = (listener: () => void) => {
 const getDesktopView = () => window.matchMedia(desktopQuery).matches;
 const emptyMessages: ChatMessage[] = [];
 
-function ChatAvatar({ conversation, size, online }: { conversation: Conversation; size: string; online?: boolean }) {
+function ChatAvatar({ conversation, size }: { conversation: Conversation; size: string }) {
   const initials = conversation.participantName.trim().split(/\s+/).slice(0, 2)
     .map((part) => part.charAt(0).toUpperCase()).join('') || '?';
 
@@ -23,7 +23,6 @@ function ChatAvatar({ conversation, size, online }: { conversation: Conversation
       {conversation.participantAvatar
         ? <img src={conversation.participantAvatar} alt="" className="h-full w-full rounded-full object-cover" />
         : <span aria-hidden="true" className="flex h-full w-full items-center justify-center rounded-full bg-[#DFEFE7] text-xs font-bold text-[#0C5B41]">{initials}</span>}
-      {online && <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-[#16845B]" aria-hidden="true" />}
     </span>
   );
 }
@@ -34,15 +33,17 @@ function ChatThread({ conversation, history, draft, updateDraft }: {
   draft: string;
   updateDraft: (text: string, replaceOnly?: string) => void;
 }) {
-  const { currentUser, isSocketConnected, onlineUserIds, typingUsers, users,
+  const { currentUser, isSocketConnected, users,
     joinConversation, leaveConversation, markConversationRead, emitTyping, sendMessage } = useApp();
   const [sending, setSending] = useState(false);
   const log = useRef<HTMLDivElement>(null);
   const followMessages = useRef(true);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { id, participantId, participantName } = conversation;
-  const online = onlineUserIds.includes(participantId);
-  const typing = Boolean(typingUsers[id]);
+  const latestMessage = history.at(-1);
+  const lastMessagePreview = latestMessage
+    ? `${latestMessage.senderId === currentUser.id ? 'You: ' : ''}${latestMessage.text}`
+    : conversation.lastMessage === 'Started a new conversation' ? 'No messages yet' : conversation.lastMessage;
   const showProfile = users.some((user) => user.id === participantId);
 
   useEffect(() => {
@@ -63,7 +64,7 @@ function ChatThread({ conversation, history, draft, updateDraft }: {
 
   useEffect(() => {
     if (followMessages.current && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [history, typing]);
+  }, [history]);
 
   const write = (text: string) => {
     updateDraft(text);
@@ -90,12 +91,10 @@ function ChatThread({ conversation, history, draft, updateDraft }: {
           <Link to="/messages" aria-label="Back to conversations" className="shrink-0 rounded-lg p-2 text-[#28445D] hover:bg-[#EEF4F1] lg:hidden">
             <ArrowLeft aria-hidden="true" className="h-5 w-5" />
           </Link>
-          <ChatAvatar conversation={conversation} size="h-10 w-10" online={online} />
+          <ChatAvatar conversation={conversation} size="h-10 w-10" />
           <div className="min-w-0">
             <h2 id="chat-participant" className="truncate font-heading text-base font-extrabold text-[#152238]">{participantName}</h2>
-            <p className={`truncate text-xs ${typing || online ? 'font-semibold text-[#137453]' : 'text-[#51647B]'}`}>
-              {typing ? 'Typing…' : online ? 'Online now' : isSocketConnected ? 'Offline' : 'Presence unavailable'}
-            </p>
+            <p className="truncate text-xs text-[#51647B]" title={lastMessagePreview}>{lastMessagePreview}</p>
           </div>
         </div>
         {showProfile && <Link to={`/peer/${participantId}`}
@@ -163,7 +162,7 @@ function ChatThread({ conversation, history, draft, updateDraft }: {
 }
 
 export function MessagesPage() {
-  const { conversations: stored, users, messages, onlineUserIds, typingUsers, isDbLoading } = useApp();
+  const { conversations: stored, users, messages, isDbLoading } = useApp();
   const [params] = useSearchParams();
   const [query, setQuery] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -208,24 +207,20 @@ export function MessagesPage() {
           <nav aria-label="Open a conversation" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
             {visible.map((conversation) => {
               const selected = active?.id === conversation.id && (desktop || Boolean(convParam));
-              const online = onlineUserIds.includes(conversation.participantId);
-              const typing = Boolean(typingUsers[conversation.id]);
               return (
                 <Link key={conversation.id} to={`/messages?conv=${encodeURIComponent(conversation.id)}`}
                   aria-current={selected ? 'page' : undefined}
                   className={`mb-1 flex min-w-0 items-center gap-2.5 rounded-xl border px-2.5 py-3 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#137453] sm:px-3 ${
                     selected ? 'border-[#C9DCD3] bg-[#EDF5F0]' : 'border-transparent hover:bg-[#F4F8F6]'
                   }`}>
-                  <ChatAvatar conversation={conversation} size="h-10 w-10" online={online} />
+                  <ChatAvatar conversation={conversation} size="h-10 w-10" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="truncate text-sm font-bold text-[#152238]">{conversation.participantName}</span>
                       <span className="shrink-0 text-xs text-[#51647B]">{conversation.lastMessageTimestamp}</span>
                     </div>
                     <div className="mt-1 flex items-center justify-between gap-2">
-                      <p className={`truncate text-xs ${typing ? 'font-semibold text-[#137453]' : 'text-[#51647B]'}`}>
-                        {typing ? 'Typing…' : conversation.lastMessage}
-                      </p>
+                      <p className="truncate text-xs text-[#51647B]">{conversation.lastMessage}</p>
                       {conversation.unreadCount > 0 && (
                         <span className="shrink-0 rounded-full bg-[#137453] px-1.5 py-0.5 text-xs font-bold leading-none text-white">
                           {conversation.unreadCount}<span className="sr-only"> unread messages</span>
