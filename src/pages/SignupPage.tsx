@@ -1,173 +1,101 @@
-import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useState, type FormEvent } from 'react';
+import { Link, Navigate, useLocation } from 'react-router-dom';
+import { LockKeyhole, Mail, UserRound } from 'lucide-react';
+import { AuthField, AuthLayout, AuthSubmit } from '../components/auth/AuthLayout';
 import { useApp } from '../context/AppContext';
-import { Eye, EyeOff } from 'lucide-react';
-import { MercuryAuthShell } from '@/components/ui/neural-access-login';
+import { STARTER_CREDITS } from '../lib/credits';
 
-export const SignupPage: React.FC = () => {
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+const passwordMismatch = 'Your passwords don’t match.';
 
-  const navigate = useNavigate();
+export function SignupPage() {
+  const { state } = useLocation();
   const { addToast, registerStudent, isAuthenticated } = useApp();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const mismatch = error === passwordMismatch;
 
-  useEffect(() => {
-    if (isAuthenticated) {
-      navigate('/dashboard', { replace: true });
-    }
-  }, [isAuthenticated, navigate]);
+  const signUp = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (pending) return;
 
-  const handleSignup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-
-    if (!name || !email || !password || !confirmPassword) {
-      setError('Please fill in all required fields.');
+    const fields = new FormData(event.currentTarget);
+    const name = String(fields.get('name') ?? '').trim();
+    const email = String(fields.get('email') ?? '').trim();
+    const password = String(fields.get('password') ?? '');
+    const confirmation = String(fields.get('confirmPassword') ?? '');
+    if (!name || !email || !password || !confirmation) {
+      setError('Complete all four fields to create your account.');
       return;
     }
-
     if (password.length < 6) {
-      setError('Password must be at least 6 characters long.');
+      setError('Choose a password with at least 6 characters.');
+      return;
+    }
+    if (password !== confirmation) {
+      setError(passwordMismatch);
+      event.currentTarget.querySelector<HTMLInputElement>('#signup-confirm-password')?.focus();
       return;
     }
 
-    if (password !== confirmPassword) {
-      setError('Passwords do not match.');
-      return;
-    }
-
-    setIsLoading(true);
+    setError('');
+    setPending(true);
     try {
       await registerStudent(name, email, password);
-      addToast(
-        'Account created & saved to database!',
-        'Welcome to SwapSkill! 2 starter credits added to your wallet.',
-        'success'
-      );
-      navigate('/dashboard', { replace: true });
-    } catch (err: any) {
-      setError(err?.message || 'Could not create account. Check database connection.');
+      addToast('Welcome to SwapSkill!', `${STARTER_CREDITS} starter credits are ready in your wallet.`, 'success');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create your account. Try again.');
     } finally {
-      setIsLoading(false);
+      setPending(false);
     }
   };
 
+  if (isAuthenticated) return <Navigate to="/dashboard" replace />;
+
   return (
-    <MercuryAuthShell
-      brandId="SWAPSKILL // 2 STARTER CREDITS"
-      title={
-        <>
-          CREATE
-          <br />
-          ACCOUNT
-        </>
-      }
-      subtitle="Join your campus skill exchange and claim 2 free starter credits."
-      footer={
-        <>
-          <Link to="/login">Already have an account? Sign in</Link>
-          <Link to="/">← Home</Link>
-        </>
-      }
+    <AuthLayout
+      title="Create your account"
+      description={`Join SwapSkill and get ${STARTER_CREDITS} credits to book your first session.`}
+      footer={<>Already have an account? <Link className="auth-link" to="/login" state={state}>Sign in</Link></>}
     >
-      {error && (
-        <div className="mercury-alert mercury-alert--error" role="alert">
-          {error}
-        </div>
-      )}
-
-      <form onSubmit={handleSignup}>
-        <div className="form-group">
-          <label htmlFor="signup-name">Full Name</label>
-          <div className="input-row">
-            <input
-              id="signup-name"
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Alex Chen"
-              autoComplete="name"
-              required
-            />
-            <div className="input-glow" />
-          </div>
-        </div>
-
-        <div className="form-group">
-          <label htmlFor="signup-email">E-mail</label>
-          <div className="input-row">
-            <input
-              id="signup-email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="example@email.com"
-              autoComplete="email"
-              required
-            />
-            <div className="input-glow" />
-          </div>
-        </div>
-
-        <div className="form-group">
-          <label htmlFor="signup-password">Password</label>
-          <div className="input-row">
-            <input
-              id="signup-password"
-              type={showPassword ? 'text' : 'password'}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              autoComplete="new-password"
-              required
-            />
-            <button
-              type="button"
-              onClick={() => setShowPassword(!showPassword)}
-              className="input-toggle"
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-            >
-              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            </button>
-            <div className="input-glow" />
-          </div>
-        </div>
-
-        <div className="form-group">
-          <label htmlFor="signup-confirm-password">Confirm Password</label>
-          <div className="input-row">
-            <input
-              id="signup-confirm-password"
-              type={showPassword ? 'text' : 'password'}
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="••••••••"
-              autoComplete="new-password"
-              required
-            />
-            <div className="input-glow" />
-          </div>
-        </div>
-
-        <div className="submit-wrap">
-          <div className="mercury-drop" />
-          <button type="submit" disabled={isLoading} className="btn-base">
-            {isLoading ? (
-              <>
-                <span className="w-4 h-4 border-2 border-black/30 border-t-black rounded-full animate-spin" />
-                <span>Creating Account...</span>
-              </>
-            ) : (
-              <span>Sign Up</span>
-            )}
-          </button>
-        </div>
+      <form className="auth-form" onSubmit={signUp} aria-busy={pending} onInput={() => error && setError('')}>
+        {error && !mismatch && <p className="auth-notice auth-notice-error" role="alert">{error}</p>}
+        <AuthField id="signup-name" name="name" label="Full name" icon={UserRound} autoComplete="name" required />
+        <AuthField
+          id="signup-email"
+          name="email"
+          label="Email address"
+          icon={Mail}
+          type="email"
+          autoComplete="username"
+          autoCapitalize="none"
+          placeholder="you@example.com"
+          required
+        />
+        <AuthField
+          id="signup-password"
+          name="password"
+          label="Password"
+          icon={LockKeyhole}
+          type="password"
+          autoComplete="new-password"
+          minLength={6}
+          hint="Use at least 6 characters."
+          required
+        />
+        <AuthField
+          id="signup-confirm-password"
+          name="confirmPassword"
+          label="Confirm password"
+          icon={LockKeyhole}
+          type="password"
+          autoComplete="new-password"
+          aria-invalid={mismatch || undefined}
+          aria-describedby={mismatch ? 'signup-password-mismatch' : undefined}
+          required
+        />
+        {mismatch && <p id="signup-password-mismatch" className="auth-notice auth-notice-error" role="alert">{error}</p>}
+        <AuthSubmit label="Create account" pendingLabel="Creating your account…" pending={pending} />
       </form>
-    </MercuryAuthShell>
+    </AuthLayout>
   );
-};
+}

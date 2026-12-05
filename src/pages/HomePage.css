@@ -155,6 +155,17 @@
 .landing-highlight-bar li { display: flex; min-height: 78px; align-items: center; justify-content: center; gap: 11px; padding: 10px; font-size: 0.875rem; font-weight: 620; }
 .landing-highlight-bar li + li { border-left: 1px solid var(--line); }
 .landing-highlight-bar svg { flex: none; width: 21px; color: var(--blue); }
+.landing-highlight-copy { display: inline-flex; align-items: center; }
+.landing-highlight-sequence {
+  --highlight-gap: clamp(32px, 4vw, 68px);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--highlight-gap);
+  min-height: 78px;
+  padding-inline-end: var(--highlight-gap);
+  letter-spacing: -0.015em;
+}
+.landing-highlight-item { display: inline-flex; align-items: center; gap: 11px; }
 
 .landing-section { padding-block: clamp(68px, 8.2vw, 122px); }
 .landing-section-heading h2, .landing-credit-copy h2, .landing-cta h2 {
@@ -355,6 +366,7 @@
   .landing-highlight-bar li { justify-content: flex-start; padding-inline: 6px; gap: 6px; }
   .landing-highlight-bar svg { width: 17px; }
   .landing-highlight-bar li:nth-child(even) { padding-left: 9px; }
+  .landing-highlight-sequence { min-height: 64px; }
   .landing-steps, .landing-credit-panel, .landing-faq { grid-template-columns: minmax(0, 1fr); }
   .landing-step { min-height: 0; padding: 18px; }
   .landing-step-art { height: 190px; }

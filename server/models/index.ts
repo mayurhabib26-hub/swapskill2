@@ -57,6 +57,7 @@ const UserSchema = new Schema({
 const SessionSchema = new Schema({
   id: { type: String, required: true, unique: true },
   hostedSeriesId: String,
+  teachingSkillId: String,
   hostedSlotId: String,
   slotReserved: Boolean,
   title: String,

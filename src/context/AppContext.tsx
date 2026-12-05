@@ -48,7 +48,6 @@ export interface TypingState {
   userId: string;
 }
 
-type HostSessionInput = HostedSessionInput & { addToProfileSkills?: boolean };
 type LiveProfile = Omit<User, 'email' | 'creditsAvailable' | 'creditsHeld'>;
 export type ChatMessage = Message & { pending?: boolean };
 
@@ -57,12 +56,16 @@ function compareMessages(a: Message, b: Message) {
   return time(a) - time(b) || (a.orderKey || a.id).localeCompare(b.orderKey || b.id);
 }
 
-function applySnapshot<T extends { id: string }>(
+function applySnapshot<T extends { id: string; updatedAt?: string }>(
   snapshot: T[], previous: T[], updates: Map<string, number>, since: number,
 ) {
   const merged = new Map(snapshot.map((item) => [item.id, item]));
   for (const item of previous) {
-    if ((updates.get(item.id) ?? 0) > since) merged.set(item.id, item);
+    const incoming = merged.get(item.id);
+    const changedWhileLoading = (updates.get(item.id) ?? 0) > since;
+    if (incoming ? isOlder(incoming, item) || (changedWhileLoading && !isOlder(item, incoming)) : changedWhileLoading) {
+      merged.set(item.id, item);
+    }
   }
   return [...merged.values()];
 }
@@ -96,7 +99,9 @@ interface AppContextType {
   loginWithCredentials: (email: string, password: string) => Promise<User>;
   logoutUser: () => void;
   refreshFromDatabase: () => Promise<void>;
-  hostSession: (input: HostSessionInput) => Promise<string | undefined>;
+  refreshExploreData: (signal?: AbortSignal) => Promise<boolean>;
+  latestPublishedOfferingId: string | null;
+  hostSession: (input: HostedSessionInput) => Promise<string>;
   requestHostedSlot: (sessionId: string) => Promise<boolean>;
   requestSession: (booking: SessionBooking) => Promise<boolean>;
   acceptSession: (sessionId: string) => void;
@@ -122,6 +127,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [currentUser, setCurrentUser] = useState<User>(EMPTY_STUDENT_USER);
   const [users, setUsers] = useState<User[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [latestPublishedOfferingId, setLatestPublishedOfferingId] = useState<string | null>(null);
   const [transactions, setTransactions] = useState<CreditTransaction[]>([]);
   const [threads, setConversations] = useState<Conversation[]>([]);
   const [messages, setMessages] = useState<Record<string, Message[]>>({});
@@ -147,6 +153,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const pendingReadIds = useRef(new Set<string>());
   const walletLoadVersion = useRef(0);
   const snapshotVersion = useRef(0);
+  const exploreSnapshots = useRef({ requested: 0, users: 0, sessions: 0 });
   const changes = useRef({ sequence: 0, users: new Map<string, number>(), sessions: new Map<string, number>() });
 
   const conversations = useMemo(() => threads.map((thread) => {
@@ -176,12 +183,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return history;
   }, [messages, pendingMessages]);
 
-  const upsertSession = useCallback((session: Session) => {
-    changes.current.sessions.set(session.id, ++changes.current.sequence);
-    setSessions((prev) => prev.some((item) => item.id === session.id)
-      ? prev.map((item) => item.id === session.id && !isOlder(session, item) ? session : item)
-      : [session, ...prev]);
+  const upsertSessions = useCallback((incoming: Session[]) => {
+    const sequence = ++changes.current.sequence;
+    const byId = new Map(incoming.map((session) => [session.id, session]));
+    for (const id of byId.keys()) changes.current.sessions.set(id, sequence);
+    setSessions((previous) => {
+      const existing = new Set(previous.map(({ id }) => id));
+      return [
+        ...incoming.filter(({ id }) => !existing.has(id)),
+        ...previous.map((session) => {
+          const update = byId.get(session.id);
+          return update && !isOlder(update, session) ? update : session;
+        }),
+      ];
+    });
   }, []);
+
+  const upsertSession = useCallback((session: Session) => upsertSessions([session]), [upsertSessions]);
 
   const upsertProfile = useCallback((profile: LiveProfile) => {
     changes.current.users.set(profile.id, ++changes.current.sequence);
@@ -192,6 +210,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : [...previous, { email: '', creditsAvailable: 0, creditsHeld: 0, ...profile }];
     });
     setCurrentUser((previous) => previous.id === profile.id && !isOlder(profile, previous) ? { ...previous, ...profile } : previous);
+  }, []);
+
+  const refreshExploreData = useCallback(async (signal?: AbortSignal): Promise<boolean> => {
+    const token = getAuthToken();
+    if (!token) return false;
+    const snapshots = exploreSnapshots.current;
+    const version = ++snapshots.requested;
+    const since = changes.current.sequence;
+    const [profiles, listings] = await Promise.all([
+      api.getUsers(signal).catch(() => null),
+      api.getSessions(signal).catch(() => null),
+    ]);
+    if (signal?.aborted || getAuthToken() !== token) return false;
+
+    // A slow bootstrap or reconnect fetch must not overwrite a newer Explore snapshot.
+    if (profiles && version > snapshots.users) {
+      snapshots.users = version;
+      setUsers((previous) => applySnapshot(profiles, previous, changes.current.users, since));
+    }
+    if (listings && version > snapshots.sessions) {
+      snapshots.sessions = version;
+      setSessions((previous) => applySnapshot(listings, previous, changes.current.sessions, since));
+    }
+    return Boolean(profiles && listings);
   }, []);
 
   const refreshWallet = useCallback(async () => {
@@ -220,6 +262,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentUser(EMPTY_STUDENT_USER);
     setUsers([]);
     setSessions([]);
+    setLatestPublishedOfferingId(null);
     setTransactions([]);
     setConversations([]);
     setMessages({});
@@ -304,7 +347,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     chatSnapshotReady.current = true;
   }, [mergeMessages]);
 
-  const loadFromMongoDB = useCallback(async (): Promise<boolean> => {
+  const refreshChatHistory = useCallback(async (userId: string, signal = AbortSignal.timeout(8_000)) => {
+    const token = getAuthToken();
+    if (!token || !userId) return;
+    try {
+      const history = await api.getAllMessages(signal);
+      if (!signal.aborted && getAuthToken() === token) mergeChatSnapshot(history, userId);
+    } catch {
+      // The next chat sync can recover missed messages.
+    }
+  }, [mergeChatSnapshot]);
+
+  const loadFromMongoDB = useCallback(async ({ includeChatHistory = true }: { includeChatHistory?: boolean } = {}): Promise<boolean> => {
     const token = getAuthToken();
     const version = ++snapshotVersion.current;
     const isCurrent = () => getAuthToken() === token && snapshotVersion.current === version;
@@ -352,25 +406,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         throw authErr;
       }
 
-      const [uList, sList, tList, cList, mMap, rList, dList] = await Promise.all([
-        api.getUsers().catch(() => null),
-        api.getSessions().catch(() => null),
+      const [, tList, cList, rList, dList] = await Promise.all([
+        refreshExploreData(),
         api.getTransactions().catch(() => null),
         api.getConversations().catch(() => null),
-        api.getAllMessages().catch(() => null),
         api.getReviews().catch(() => null),
         api.getDisputes().catch(() => null),
+        includeChatHistory ? refreshChatHistory(userId) : undefined,
       ]);
 
       if (!isCurrent()) return true;
-      if (uList) setUsers((prev) => applySnapshot(uList, prev, changes.current.users, since));
-      if (sList) setSessions((prev) => applySnapshot(sList, prev, changes.current.sessions, since));
       if (tList && walletVersion === walletLoadVersion.current) setTransactions(tList);
       if (cList) setConversations((prev) => {
         const loaded = new Set(cList.map((thread) => thread.id));
         return [...cList, ...prev.filter((thread) => !loaded.has(thread.id))];
       });
-      if (mMap) mergeChatSnapshot(mMap, userId);
       if (rList) setReviews(rList);
       if (dList) setDisputes(dList);
       setIsDbLoading(false);
@@ -384,7 +434,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsAuthChecking(false);
       return false;
     }
-  }, [clearAccountData, mergeChatSnapshot]);
+  }, [clearAccountData, refreshChatHistory, refreshExploreData]);
 
   // Remove stale legacy mock-data localStorage caches & fetch live state from MongoDB
   useEffect(() => {
@@ -452,7 +502,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (activeConvRef.current) {
         socket.emit('conversation:join', activeConvRef.current);
       }
-      void loadFromMongoDB();
+      const userId = currentUserRef.current.id;
+      void refreshChatHistory(userId);
+      void loadFromMongoDB({ includeChatHistory: !userId });
     };
 
     const onDisconnect = () => {
@@ -562,7 +614,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       socket.off('user:updated', upsertProfile);
       socket.off('db:ready', onDbReady);
     };
-  }, [addToast, applyReadReceipt, loadFromMongoDB, recordMessage, refreshWallet, upsertProfile, upsertSession]);
+  }, [addToast, applyReadReceipt, loadFromMongoDB, recordMessage, refreshChatHistory, refreshWallet, upsertProfile, upsertSession]);
 
   // Keep the live connection scoped to a signed-in account.
   useEffect(() => {
@@ -618,10 +670,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (syncing || !navigator.onLine || document.visibilityState !== 'visible' || getAuthToken() !== token) return;
       syncing = true;
       try {
-        const history = await api.getAllMessages(AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]));
-        if (!controller.signal.aborted && getAuthToken() === token) mergeChatSnapshot(history, userId);
-      } catch {
-        // Retry on the next poll or when the live connection comes back.
+        await refreshChatHistory(userId, AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]));
       } finally {
         syncing = false;
       }
@@ -638,7 +687,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.removeEventListener('online', syncChat);
       document.removeEventListener('visibilitychange', syncChat);
     };
-  }, [currentUser.id, mergeChatSnapshot]);
+  }, [currentUser.id, refreshChatHistory]);
 
   // Persist active user ID only (all records live in MongoDB)
   useEffect(() => {
@@ -711,55 +760,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // 0A. Host an Open Session for Other Students
-  const hostSession = async (input: HostSessionInput) => {
-    const host = currentUserRef.current;
+  const hostSession = async (input: HostedSessionInput) => {
     const token = getAuthToken();
-    if (!host.id) {
-      addToast(
-        'Sign up or create profile first',
-        'Please create your student profile before hosting a session.',
-        'warning'
-      );
-      throw new Error('No active student profile in database.');
-    }
-    const { addToProfileSkills, ...terms } = input;
-    const slots = await api.publishHostedSession(terms);
-    if (getAuthToken() !== token) return;
-    slots.forEach(upsertSession);
+    if (!token || !currentUserRef.current.id) throw new Error('Sign in to publish a session.');
+    const slots = await api.publishHostedSession(input);
+    if (getAuthToken() !== token) throw new Error('Your account changed during publishing.');
+    upsertSessions(slots);
+    const offeringId = hostedOfferingId(slots[0]);
+    setLatestPublishedOfferingId(offeringId);
 
-    if (addToProfileSkills) {
-      const teaching = currentUserRef.current.skillsTeaching;
-      const alreadyTeaches = teaching.some(
-        (st) => st.skillName.toLowerCase() === input.skillName.trim().toLowerCase()
-      );
-      if (!alreadyTeaches) {
-        const nextTeaching = [
-          ...teaching,
-          {
-            id: 'ts_' + Date.now(),
-            skillName: input.skillName.trim(),
-            category: input.skillCategory,
-            proficiency: input.skillLevel,
-            description: input.description,
-            sessionCount: 0,
-          },
-        ];
-        try {
-          const { email, creditsAvailable, creditsHeld, ...saved } =
-            await api.updateUser(host.id, { skillsTeaching: nextTeaching });
-          if (getAuthToken() === token) upsertProfile(saved);
-        } catch {
-          addToast('Session published', 'The skill could not be added to your profile.', 'warning');
-        }
-      }
+    if (input.addToProfileSkills) {
+      void api.getMe().then(({ user }) => {
+        if (getAuthToken() !== token) return;
+        const { email: _email, creditsAvailable: _available, creditsHeld: _held, ...profile } = user;
+        upsertProfile(profile);
+      }).catch(() => {});
     }
 
-    addToast(
-      'Session hosted & published!',
-      `Learners can now find "${input.title}" in Explore Skills.`,
-      'success'
-    );
-    return slots[0] && hostedOfferingId(slots[0]);
+    addToast('Session published', `Learners can now find "${slots[0].title}" in Explore Skills.`, 'success');
+    return offeringId;
   };
 
   const requestSession = async (booking: SessionBooking) => {
@@ -961,6 +980,8 @@ const resolveDispute = async (disputeId: string, action: 'resolve' | 'refund' | 
         loginWithCredentials,
         logoutUser,
         refreshFromDatabase,
+        refreshExploreData,
+        latestPublishedOfferingId,
         hostSession,
         requestHostedSlot,
         requestSession,

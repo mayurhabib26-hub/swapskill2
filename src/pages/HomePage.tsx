@@ -7,6 +7,7 @@ import {
 import { Link } from 'react-router-dom';
 import { Logo } from '../components/layout/Logo';
 import { Header } from '../components/ui/header-2';
+import ScrollVelocity from '../components/ui/ScrollVelocity';
 import { useApp } from '../context/AppContext';
 import { SESSION_DURATIONS, STARTER_CREDITS, sessionCreditCost, type SessionDuration } from '../lib/credits';
 import './HomePage.css';
@@ -16,6 +17,13 @@ const navigation = [
   { label: 'Explore skills', href: '#skills' },
   { label: 'Credits', href: '#credits' },
   { label: 'FAQ', href: '#faq' },
+];
+
+const highlights = [
+  { label: 'Student to student', Icon: GraduationCap },
+  { label: 'Flexible session lengths', Icon: Clock3 },
+  { label: 'Earn and spend credits', Icon: ArrowLeftRight },
+  { label: 'Live one-on-one sessions', Icon: AudioLines },
 ];
 
 const topics = [
@@ -84,6 +92,41 @@ function Hero({ joinTo, joinLabel }: { joinTo: string; joinLabel: string }) {
         </motion.div>
         <div className="landing-hero-swap" aria-hidden="true"><ArrowLeftRight size={33} strokeWidth={1.65} /></div>
       </motion.div>
+    </section>
+  );
+}
+
+function LandingHighlights() {
+  const reducedMotion = useReducedMotion();
+
+  return (
+    <section className="landing-highlight-bar" aria-label="SwapSkill features">
+      {reducedMotion ? (
+        <ul className="landing-wrap">
+          {highlights.map(({ label, Icon }) => <li key={label}><Icon aria-hidden="true" />{label}</li>)}
+        </ul>
+      ) : (
+        <ScrollVelocity
+          texts={[
+            <span className="landing-highlight-sequence" role="list">
+              {highlights.map(({ label, Icon }) => (
+                <span className="landing-highlight-item" key={label} role="listitem">
+                  <Icon aria-hidden="true" />{label}
+                </span>
+              ))}
+            </span>,
+          ]}
+          velocity={48}
+          skewWithVelocity={7}
+          scaleWithVelocity={0.08}
+          fontSize="clamp(1rem, 1.5vw, 1.3rem)"
+          fontWeight={680}
+          className="landing-highlight-copy"
+          draggable
+          fadeEdges
+          pauseOnHover
+        />
+      )}
     </section>
   );
 }
@@ -297,14 +340,7 @@ export function HomePage() {
         <Header links={navigation} signedIn={isAuthenticated} />
         <main id="landing-main" tabIndex={-1}>
           <Hero joinTo={joinTo} joinLabel={joinLabel} />
-          <div className="landing-highlight-bar">
-            <ul className="landing-wrap">
-              <li><GraduationCap aria-hidden="true" /> Student to student</li>
-              <li><Clock3 aria-hidden="true" /> Flexible session lengths</li>
-              <li><ArrowLeftRight aria-hidden="true" /> Earn and spend credits</li>
-              <li><AudioLines aria-hidden="true" /> Live one-on-one sessions</li>
-            </ul>
-          </div>
+          <LandingHighlights />
           <HowItWorks />
           <Skills />
           <CreditDemo />

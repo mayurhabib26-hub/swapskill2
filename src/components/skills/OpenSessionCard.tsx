@@ -2,9 +2,15 @@ import { ArrowRight, CalendarDays, Clock, Coins, Video, Users } from 'lucide-rea
 import { Link } from 'react-router-dom';
 import { sessionCreditCost } from '../../lib/credits';
 import { hostedOfferingId, sessionDateTime } from '../../lib/hostedSessions';
-import type { Session } from '../../types';
+import type { Session, SkillOffering } from '../../types';
 
-export function OpenSessionCard({ session, slotCount, owned }: { session: Session; slotCount: number; owned: boolean }) {
+export function OpenSessionCard({ session, slotCount, owned, teachingSkill, affiliation }: {
+  session: Session;
+  slotCount: number;
+  owned: boolean;
+  teachingSkill?: SkillOffering;
+  affiliation?: string;
+}) {
   const title = session.title || session.skillName;
   const cost = sessionCreditCost(session.durationMinutes);
 
@@ -25,7 +31,10 @@ export function OpenSessionCard({ session, slotCount, owned }: { session: Sessio
 
         <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-xs font-semibold text-[#28445D]">
           <span className="inline-flex items-center gap-1.5"><Clock aria-hidden="true" className="h-4 w-4 text-[#137453]" />{session.durationMinutes} min</span>
-          <span className="inline-flex items-center gap-1.5"><Coins aria-hidden="true" className="h-4 w-4 text-[#137453]" />{cost} credits</span>
+          <span className="inline-flex items-center gap-1.5">
+            <Coins aria-hidden="true" className="h-4 w-4 text-[#137453]" />
+            {owned ? `Earn ${cost} credits on completion` : `${cost} credits to book`}
+          </span>
           <span className="inline-flex items-center gap-1.5"><Video aria-hidden="true" className="h-4 w-4 text-[#137453]" />{session.meetingMode === 'Both' ? 'Online or on campus' : session.meetingMode}</span>
           {session.skillLevel && <span>{session.skillLevel}</span>}
         </div>
@@ -40,7 +49,16 @@ export function OpenSessionCard({ session, slotCount, owned }: { session: Sessio
           {session.teacherAvatar
             ? <img src={session.teacherAvatar} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover" />
             : <span className="shrink-0 rounded-full bg-[#EAF3EF] p-2 text-[#137453]"><Users aria-hidden="true" className="h-4 w-4" /></span>}
-          <span className="break-words text-sm font-semibold text-[#152238]">{session.teacherName}</span>
+          <div className="min-w-0 break-words">
+            <p className="text-sm font-semibold text-[#152238]">{session.teacherName}</p>
+            {affiliation && <p className="text-xs text-[#51647B]">{affiliation}</p>}
+            {teachingSkill && (
+              <p className="text-xs text-[#51647B]">
+                {teachingSkill.skillName === session.skillName ? 'Host proficiency: ' : `${teachingSkill.skillName} · `}
+                {teachingSkill.proficiency}
+              </p>
+            )}
+          </div>
         </div>
         <Link
           to={owned ? '/host' : `/peer/${session.teacherId}?offering=${encodeURIComponent(hostedOfferingId(session))}`}

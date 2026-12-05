@@ -1,11 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { Coins, Plus, Video, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { SKILL_CATEGORIES } from '../../data/mockData';
 import { SESSION_DURATIONS, sessionCreditCost, sessionDateInput, sessionStart, type SessionDuration } from '../../lib/credits';
-import { HOST_LEVELS, meetLink, type HostLevel } from '../../lib/hostedSessions';
+import { findTeachingSkill, HOST_LEVELS, validateHostedSession, type HostLevel } from '../../lib/hostedSessions';
 
 interface HostSessionDialogProps {
   isOpen: boolean;
@@ -34,7 +34,8 @@ function HostSessionForm({ onClose }: Omit<HostSessionDialogProps, 'isOpen'>) {
   const [addToProfileSkills, setAddToProfileSkills] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const newSkill = !currentUser.skillsTeaching.some((skill) => skill.skillName.toLowerCase() === skillName.trim().toLowerCase());
+  const publishing = useRef(false);
+  const newSkill = !findTeachingSkill(currentUser.skillsTeaching, skillName, skillCategory);
 
   useEffect(() => {
     const prev = document.body.style.overflow;
@@ -53,31 +54,35 @@ function HostSessionForm({ onClose }: Omit<HostSessionDialogProps, 'isOpen'>) {
 
   const publish = async (event: FormEvent) => {
     event.preventDefault();
-    if (submitting) return;
+    if (publishing.current) return;
     setError('');
-    const link = meetLink(meetingLocationOrLink);
-    const times = slots.map(({ date, time }) => sessionStart(date, time));
-    if (!link) return setError('Paste the meeting link you created in Google Meet.');
-    if (times.some((time) => !(time.getTime() > Date.now()))) return setError('Choose a future date and start time for every slot.');
+    const startsAt = slots.map(({ date, time }) => {
+      const start = sessionStart(date, time);
+      return Number.isFinite(start.getTime()) && start.toTimeString().slice(0, 5) === time ? start.toISOString() : '';
+    });
+    const { input, error: validationError } = validateHostedSession({
+      skillName,
+      skillCategory,
+      title,
+      description,
+      topics: topics.split(/[,\n]+/).map((topic) => topic.trim()).filter(Boolean),
+      skillLevel,
+      durationMinutes,
+      startsAt,
+      meetingLocationOrLink,
+      addToProfileSkills: newSkill && addToProfileSkills,
+    });
+    if (!input) return setError(validationError);
 
+    publishing.current = true;
     setSubmitting(true);
     try {
-      const offeringId = await hostSession({
-        skillName,
-        skillCategory,
-        title,
-        description,
-        topics: topics.split(/[,\n]+/).map((topic) => topic.trim()).filter(Boolean),
-        skillLevel,
-        durationMinutes,
-        startsAt: times.map((time) => time.toISOString()),
-        meetingLocationOrLink: link,
-        addToProfileSkills: newSkill && addToProfileSkills,
-      });
-      navigate(offeringId ? `/explore?published=${encodeURIComponent(offeringId)}` : '/explore', { replace: true });
+      const offeringId = await hostSession(input);
+      navigate(`/explore?published=${encodeURIComponent(offeringId)}`, { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not publish the session.');
     } finally {
+      publishing.current = false;
       setSubmitting(false);
     }
   };
@@ -97,7 +102,7 @@ function HostSessionForm({ onClose }: Omit<HostSessionDialogProps, 'isOpen'>) {
           <div data-lenis-prevent className="space-y-4 overflow-y-auto overscroll-contain px-6 py-5 text-xs font-semibold text-[#152238]">
             <label className="block">
               Skill you’ll teach
-              <input className={fieldClass} placeholder="React Development" list="host-profile-skills" required value={skillName}
+              <input className={fieldClass} placeholder="React Development" list="host-profile-skills" required maxLength={120} value={skillName}
                 onChange={(event) => {
                   const value = event.target.value;
                   setSkillName(value);

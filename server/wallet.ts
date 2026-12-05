@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import type { ClientSession } from 'mongoose';
-import type { CreditTransaction, Session } from '../src/types';
+import type { CreditTransaction, Session, User } from '../src/types';
 import { isSessionDuration, sessionCreditCost, STARTER_CREDITS, type SessionAction } from '../src/lib/credits';
 import { DisputeModel, SessionModel, TransactionModel, UserModel } from './models';
 import { CreditError, creditEntry, planSessionAction } from './creditRules';
-import { HOST_LEVELS, isAvailableSlot, meetLink, type HostedSessionInput } from '../src/lib/hostedSessions';
+import { findTeachingSkill, isAvailableSlot, validateHostedSession } from '../src/lib/hostedSessions';
 
 type WalletNotice = { id: string; creditsAvailable: number; creditsHeld: number; transaction: CreditTransaction };
 
@@ -98,65 +98,58 @@ export async function createCreditSession(userId: string, input: Partial<Session
   });
 }
 
-export async function publishHostedSession(userId: string, input: Partial<HostedSessionInput>) {
+export async function publishHostedSession(userId: string, payload: unknown) {
   requireWalletDB();
+  const { input, error } = validateHostedSession(payload);
+  if (!input) throw new CreditError(error, 400);
   const { skillName, skillCategory, title, description, topics, skillLevel, durationMinutes, startsAt } = input;
-  const link = typeof input.meetingLocationOrLink === 'string' && meetLink(input.meetingLocationOrLink);
-  if (typeof skillName !== 'string' || !skillName.trim() || typeof skillCategory !== 'string' ||
-      typeof title !== 'string' || !title.trim() || title.length > 120 ||
-      typeof description !== 'string' || !description.trim() || description.length > 2000 ||
-      !Array.isArray(topics) || !topics.length || topics.length > 12 ||
-      topics.some((topic) => typeof topic !== 'string' || !topic.trim() || topic.length > 120) ||
-      !skillLevel || !HOST_LEVELS.includes(skillLevel) || !isSessionDuration(durationMinutes)) {
-    throw new CreditError('Enter a skill, title, description, topics, level, and duration.', 400);
-  }
-  if (!link) throw new CreditError('Paste a valid Google Meet meeting link.', 400);
-  if (!Array.isArray(startsAt) || !startsAt.length || startsAt.length > 12 ||
-      startsAt.some((value) => typeof value !== 'string' || !(Date.parse(value) > Date.now()))) {
-    throw new CreditError('Add between 1 and 12 future time slots.', 400);
-  }
-  const times = startsAt.map((value) => Date.parse(value)).sort((a, b) => a - b);
-  if (times.some((time, index) => index > 0 && time - times[index - 1] < durationMinutes * 60_000)) {
-    throw new CreditError('The time slots overlap. Leave enough time for each lesson.', 400);
-  }
   const hostedSeriesId = `host_${randomUUID()}`;
 
   return mongoose.connection.transaction(async (db) => {
     const teacher = await UserModel.findOne({ id: userId }).session(db).lean();
     if (!teacher) throw new CreditError('Student profile not found.', 404);
-    const slots = times.map((time): Omit<Session, 'createdAt'> => {
-      const start = new Date(time);
-      return {
-        id: `slot_${randomUUID()}`,
-        hostedSeriesId,
-        slotReserved: false,
-        title: title.trim(),
-        description: description.trim(),
-        topics: topics.map((topic) => topic.trim()),
-        skillLevel,
-        skillName: skillName.trim(),
-        skillCategory,
-        teacherId: userId,
-        teacherName: teacher.name,
-        teacherAvatar: teacher.avatar,
-        learnerId: '',
-        learnerName: 'Open for Students',
-        learnerAvatar: '',
-        durationMinutes,
-        startsAt: start.toISOString(),
-        scheduledDate: start.toISOString().slice(0, 10),
-        scheduledTime: start.toISOString().slice(11, 16) + ' UTC',
-        meetingMode: 'Online',
-        meetingLocationOrLink: link,
-        status: 'open',
-        creditCost: sessionCreditCost(durationMinutes),
-        creditHeld: false,
-        teacherConfirmed: false,
-        learnerConfirmed: false,
-      };
-    });
+    let teachingSkillId = findTeachingSkill(teacher.skillsTeaching, skillName, skillCategory)?.id;
+    let updatedProfile: User | null = null;
+    if (!teachingSkillId && input.addToProfileSkills) {
+      teachingSkillId = `ts_${randomUUID()}`;
+      updatedProfile = await UserModel.findOneAndUpdate({ id: userId }, {
+        $push: { skillsTeaching: {
+          id: teachingSkillId, skillName, category: skillCategory, proficiency: skillLevel, description, sessionCount: 0,
+        } },
+      }, { session: db, returnDocument: 'after', runValidators: true }).lean<User | null>();
+      if (!updatedProfile) throw new CreditError('Student profile not found.', 404);
+    }
+    const slots = startsAt.map((start): Omit<Session, 'createdAt'> => ({
+      id: `slot_${randomUUID()}`,
+      hostedSeriesId,
+      teachingSkillId,
+      slotReserved: false,
+      title,
+      description,
+      topics,
+      skillLevel,
+      skillName,
+      skillCategory,
+      teacherId: userId,
+      teacherName: teacher.name,
+      teacherAvatar: teacher.avatar,
+      learnerId: '',
+      learnerName: 'Open for Students',
+      learnerAvatar: '',
+      durationMinutes,
+      startsAt: start,
+      scheduledDate: start.slice(0, 10),
+      scheduledTime: start.slice(11, 16) + ' UTC',
+      meetingMode: 'Online',
+      meetingLocationOrLink: input.meetingLocationOrLink,
+      status: 'open',
+      creditCost: sessionCreditCost(durationMinutes),
+      creditHeld: false,
+      teacherConfirmed: false,
+      learnerConfirmed: false,
+    }));
     const stored = await SessionModel.insertMany(slots, { session: db });
-    return stored.map((slot) => slot.toObject() as unknown as Session);
+    return { slots: stored.map((slot) => slot.toObject() as unknown as Session), updatedProfile };
   });
 }
 

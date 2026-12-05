@@ -446,7 +446,9 @@ const announceSession = ({ session, slot, notices }: { session: Session; slot?: 
 
 app.post('/api/sessions/hosted', requireAuth, async (req: AuthRequest, res: Response) => {
   try {
-    const slots = (await publishHostedSession(req.authUserId!, req.body || {})).map((slot) => sessionView(slot));
+    const published = await publishHostedSession(req.authUserId!, req.body);
+    const slots = published.slots.map((slot) => sessionView(slot));
+    if (published.updatedProfile) io.emit('user:updated', liveProfile(sanitizeUser(published.updatedProfile)));
     for (const slot of slots) io.emit('session:created', slot);
     res.status(201).json(slots);
   } catch (error) {

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="560" viewBox="0 0 920 560" role="img" aria-label="SwapSkill logo variations preview">
+  <title>SwapSkill logo variations</title>
+  <rect width="920" height="560" fill="#F7F4EA"/>
+  <text x="54" y="54" fill="#26352D" font-family="Arial, sans-serif" font-size="15" font-weight="700" letter-spacing="2">SWAPSKILL / LOGO SYSTEM</text>
+  <g transform="translate(54 92)">
+    <path d="M76 24C68 17 59 14 48 14C30 14 18 23 18 37C18 50 29 56 48 56H58" fill="none" stroke="#174C3C" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M24 76C32 83 41 86 52 86C70 86 82 77 82 63C82 50 71 44 52 44H42" fill="none" stroke="#A8C686" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="113" y="67" fill="#26352D" font-family="Manrope, 'Plus Jakarta Sans', 'Nunito Sans', Arial, sans-serif" font-size="46" font-weight="700" letter-spacing="-1.8">SwapSkill</text>
+  </g>
+  <text x="58" y="227" fill="#26352D" font-family="Arial, sans-serif" font-size="14">Primary horizontal</text>
+  <g transform="translate(590 89) scale(1.35)">
+    <path d="M76 24C68 17 59 14 48 14C30 14 18 23 18 37C18 50 29 56 48 56H58" fill="none" stroke="#174C3C" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M24 76C32 83 41 86 52 86C70 86 82 77 82 63C82 50 71 44 52 44H42" fill="none" stroke="#A8C686" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="598" y="227" fill="#26352D" font-family="Arial, sans-serif" font-size="14">Standalone symbol</text>
+  <rect y="276" width="920" height="284" fill="#174C3C"/>
+  <g transform="translate(54 334)">
+    <path d="M76 24C68 17 59 14 48 14C30 14 18 23 18 37C18 50 29 56 48 56H58" fill="none" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M24 76C32 83 41 86 52 86C70 86 82 77 82 63C82 50 71 44 52 44H42" fill="none" stroke="#A8C686" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="113" y="67" fill="#FFFFFF" font-family="Manrope, 'Plus Jakarta Sans', 'Nunito Sans', Arial, sans-serif" font-size="46" font-weight="700" letter-spacing="-1.8">SwapSkill</text>
+  </g>
+  <text x="58" y="469" fill="#FFFFFF" font-family="Arial, sans-serif" font-size="14">Dark background</text>
+  <text x="58" y="514" fill="#A8C686" font-family="Arial, sans-serif" font-size="14">Share what you know. Learn what you don't.</text>
+</svg>

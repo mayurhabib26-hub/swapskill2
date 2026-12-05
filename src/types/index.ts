@@ -62,6 +62,7 @@ export interface User {
 export interface Session {
   id: string;
   hostedSeriesId?: string;
+  teachingSkillId?: string;
   hostedSlotId?: string;
   slotReserved?: boolean;
   title?: string;

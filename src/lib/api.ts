@@ -76,8 +76,8 @@ export const api = {
   },
 
   // Users
-  getUsers: async (): Promise<User[]> => {
-    const res = await fetch(`${API_BASE}/users`, { headers: authHeaders() });
+  getUsers: async (signal?: AbortSignal): Promise<User[]> => {
+    const res = await fetch(`${API_BASE}/users`, { headers: authHeaders(), cache: 'no-store', signal });
     if (!res.ok) throw new Error('Failed to fetch users');
     return res.json();
   },
@@ -102,8 +102,8 @@ export const api = {
   },
 
   // Sessions
-  getSessions: async (): Promise<Session[]> => {
-    const res = await fetch(`${API_BASE}/sessions`, { headers: authHeaders() });
+  getSessions: async (signal?: AbortSignal): Promise<Session[]> => {
+    const res = await fetch(`${API_BASE}/sessions`, { headers: authHeaders(), cache: 'no-store', signal });
     if (!res.ok) throw new Error('Failed to fetch sessions');
     return res.json();
   },
@@ -124,8 +124,10 @@ export const api = {
       headers: authHeaders(true),
       body: JSON.stringify(input),
     });
-    if (!res.ok) throw new Error((await res.json()).error || 'Failed to publish session');
-    return res.json();
+    const result = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(result?.error || 'Could not publish the session. Please try again.');
+    if (!Array.isArray(result) || !result.length) throw new Error('The server did not confirm the published session.');
+    return result;
   },
 
   requestHostedSlot: async (id: string): Promise<{ session: Session; slot: Session }> => {

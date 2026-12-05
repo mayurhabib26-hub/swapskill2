@@ -1,7 +1,7 @@
 'use client';
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useReducedMotion } from 'framer-motion';
+import { motion, useReducedMotion, useScroll as usePageScroll, useTransform, type MotionStyle } from 'framer-motion';
 import { Logo } from '@/components/layout/Logo';
 import { useLenis } from '@/components/scroll/SmoothScroll';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -29,6 +29,8 @@ export function Header({ links = DEFAULT_LINKS, signedIn = false }: HeaderProps)
   const { scrollTo } = useLenis();
   const navigate = useNavigate();
   const reducedMotion = useReducedMotion();
+  const { scrollY } = usePageScroll();
+  const shrinkProgress = useTransform(scrollY, [0, 160], [0, 1]);
 
   React.useEffect(() => {
     if (open) {
@@ -68,7 +70,7 @@ export function Header({ links = DEFAULT_LINKS, signedIn = false }: HeaderProps)
 
     requestAnimationFrame(() => {
       section.focus({ preventScroll: true });
-      scrollTo(section, { duration: 1.1, offset: -18, immediate: reducedMotion === true });
+      scrollTo(section, { duration: 0.85, immediate: reducedMotion === true });
     });
   };
 
@@ -79,12 +81,15 @@ export function Header({ links = DEFAULT_LINKS, signedIn = false }: HeaderProps)
   };
 
   return (
-    <header
+    <motion.header
       onKeyDown={handleKeyDown}
+      style={{ '--nav-scroll': reducedMotion ? 0 : shrinkProgress } as MotionStyle}
       className={cn(
-        'sticky top-0 z-50 mx-auto w-full max-w-5xl border-b border-transparent md:rounded-md md:border md:transition-all md:ease-out',
+        'sticky top-0 z-50 mx-auto w-full border-b border-transparent md:rounded-md md:border',
+        'md:top-[calc(0.75rem_*_var(--nav-scroll,0))] md:max-w-[calc(68rem_-_8rem_*_var(--nav-scroll,0))] lg:w-[calc(100%_-_3rem_-_1.5rem_*_var(--nav-scroll,0))]',
+        'motion-safe:md:transition-[background-color,border-color,box-shadow,backdrop-filter] motion-safe:md:duration-300 motion-safe:md:ease-out',
         {
-          'bg-white/95 supports-[backdrop-filter]:bg-white/60 border-[#deddd5] backdrop-blur-lg md:top-4 md:max-w-4xl md:shadow':
+          'bg-white/95 supports-[backdrop-filter]:bg-white/60 border-[#deddd5] backdrop-blur-lg md:shadow':
             scrolled && !open,
           'bg-[#f8f7f2] border-[#deddd5]': open,
         },
@@ -92,12 +97,7 @@ export function Header({ links = DEFAULT_LINKS, signedIn = false }: HeaderProps)
     >
       <nav
         aria-label="Main navigation"
-        className={cn(
-          'flex h-14 w-full items-center justify-between px-4 md:h-12 md:transition-all md:ease-out',
-          {
-            'md:px-2': scrolled,
-          },
-        )}
+        className="flex h-14 w-full items-center justify-between px-4 md:h-12 lg:px-8"
       >
         <Logo
           size="sm"
@@ -217,7 +217,7 @@ export function Header({ links = DEFAULT_LINKS, signedIn = false }: HeaderProps)
           </div>
         </div>
       </div>
-    </header>
+    </motion.header>
   );
 }
 
