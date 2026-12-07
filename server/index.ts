@@ -53,6 +53,8 @@ app.use('/api', (_req, res, next) => {
 
 // Initialize Socket.IO on Node.js HTTP server
 const io = new SocketIOServer(httpServer, {
+  pingInterval: 10000,
+  pingTimeout: 5000,
   cors: {
     origin: '*',
     methods: ['GET', 'POST', 'PUT', 'DELETE'],
