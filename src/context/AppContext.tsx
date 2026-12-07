@@ -675,8 +675,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         syncing = false;
       }
     };
+    let ticks = 0;
     const poll = () => {
-      if (!socket.connected) void syncChat();
+      ticks += 1;
+      if (!socket.connected || (activeConvRef.current && ticks % 3 === 0)) void syncChat();
     };
     const timer = window.setInterval(poll, 2_000);
     window.addEventListener('online', syncChat);
@@ -916,7 +918,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let message: Message | null = null;
       if (socket.connected) {
         message = await new Promise<Message | null>((resolve) => {
-          socket.timeout(4000).emit(
+          socket.timeout(10000).emit(
             'message:send',
             { conversationId, text, timestamp, clientMessageId },
             (err: unknown, res?: { ok?: boolean; message?: Message }) => {

@@ -15,7 +15,7 @@ function requireChatDatabase() {
   if (mongoose.connection.readyState !== 1) throw new ChatUnavailableError();
 }
 
-const conversationId = (userId: string, peerId: string) =>
+export const conversationId = (userId: string, peerId: string) =>
   `chat_${Buffer.from(JSON.stringify([userId, peerId].sort())).toString('base64url')}`;
 
 export const getChatPeerId = (id: string, userId: string): string | undefined => {
@@ -127,15 +127,25 @@ export const listChatMessages = async (userId: string, peerId?: string) => {
   return grouped;
 };
 
-export const saveChatMessage = async (userId: string, payload: Partial<Message> & { clientMessageId?: string }) => {
+const knownUserIds = new Set<string>();
+
+export const saveChatMessage = async (
+  userId: string,
+  payload: Partial<Message> & { clientMessageId?: string },
+  onReady?: (message: Message) => void,
+) => {
   requireChatDatabase();
   const id = payload?.conversationId;
   const peerId = id && getChatPeerId(id, userId);
   if (!peerId || typeof payload.text !== 'string' || !payload.text.trim()) {
     throw new Error('A conversation and message are required.');
   }
-  const peerExists = await UserModel.exists({ id: peerId });
-  if (!peerExists) throw new Error('Student profile not found.');
+  if (!knownUserIds.has(peerId)) {
+    const peerExists = await UserModel.exists({ id: peerId });
+    if (!peerExists) throw new Error('Student profile not found.');
+    knownUserIds.add(peerId);
+  }
+  knownUserIds.add(userId);
 
   const clientId = payload.clientMessageId;
   const message: Message = {
@@ -148,10 +158,24 @@ export const saveChatMessage = async (userId: string, payload: Partial<Message> 
       ? payload.timestamp
       : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     read: false,
+    createdAt: new Date().toISOString(),
   };
 
-  const stored = await MessageModel.create(message);
-  return { ...message, createdAt: stored.createdAt.toISOString(), orderKey: stored._id.toString() };
+  // Emit immediately over Socket.IO without waiting for MongoDB Atlas write latency
+  onReady?.(message);
+
+  try {
+    const stored = await MessageModel.create(message);
+    return { ...message, createdAt: stored.createdAt.toISOString(), orderKey: stored._id.toString() };
+  } catch (err: any) {
+    if (err?.code === 11000) {
+      const existing = await MessageModel.findOne({ id: message.id }).lean<StoredMessage | null>();
+      if (existing) {
+        return { ...message, createdAt: existing.createdAt?.toISOString() ?? message.createdAt, orderKey: existing._id.toString() };
+      }
+    }
+    throw err;
+  }
 };
 
 export const readChatMessages = async (userId: string, peerId: string, messageIds: string[]) => {
