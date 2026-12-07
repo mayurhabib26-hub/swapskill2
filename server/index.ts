@@ -161,10 +161,11 @@ const liveProfile = (user: User) => {
 };
 
 const sendChatMessage = async (userId: string, payload: Parameters<typeof saveChatMessage>[1]) => {
-  const message = await saveChatMessage(userId, payload);
-  io.to(`chat:${message.conversationId}`).to(`user:${message.senderId}`).to(`user:${message.receiverId}`)
-    .emit('message:receive', message);
-  return message;
+  const emitMessage = (msg: Message) => {
+    io.to(`chat:${msg.conversationId}`).to(`user:${msg.senderId}`).to(`user:${msg.receiverId}`)
+      .emit('message:receive', msg);
+  };
+  return saveChatMessage(userId, payload, emitMessage);
 };
 
 const markChatRead = async (userId: string, conversationId: string, ids: unknown, peerId: string) => {

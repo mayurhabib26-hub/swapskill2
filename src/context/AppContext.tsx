@@ -918,7 +918,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let message: Message | null = null;
       if (socket.connected) {
         message = await new Promise<Message | null>((resolve) => {
-          socket.timeout(4000).emit(
+          socket.timeout(10000).emit(
             'message:send',
             { conversationId, text, timestamp, clientMessageId },
             (err: unknown, res?: { ok?: boolean; message?: Message }) => {
