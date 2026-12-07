@@ -14,7 +14,7 @@ import { connectDB, getDBStatus } from './db';
 import { CreditError, creditEntry } from './creditRules';
 import { createCreditSession, listWalletEntries, performSessionAction, publishHostedSession, requestHostedSlot, reviewCreditDispute } from './wallet';
 import { STARTER_CREDITS } from '../src/lib/credits';
-import { ChatUnavailableError, createChat, getChatPeerId, listChatMessages, listChats, readChatMessages, saveChatMessage } from './chat';
+import { ChatUnavailableError, conversationId as chatConversationId, createChat, getChatPeerId, listChatMessages, listChats, readChatMessages, saveChatMessage } from './chat';
 import type { Message, MessageReceipt, Session, User } from '../src/types';
 import {
   UserModel,
@@ -677,7 +677,65 @@ const connectWithRetry = () => {
     });
 };
 
-mongoose.connection.on('connected', () => io.emit('db:ready'));
+let messageChangeStream: ReturnType<typeof MessageModel.watch> | null = null;
+
+const startMessageChangeStream = () => {
+  if (messageChangeStream) return;
+  try {
+    const stream = MessageModel.watch(
+      [{ $match: { operationType: { $in: ['insert', 'update', 'replace'] } } }],
+      { fullDocument: 'updateLookup' }
+    );
+    messageChangeStream = stream;
+
+    stream.on('change', (change: any) => {
+      const doc = change?.fullDocument;
+      if (!doc?.id || !doc?.senderId || !doc?.receiverId || doc.senderId === doc.receiverId) return;
+      const convId = chatConversationId(doc.senderId, doc.receiverId);
+
+      if (change.operationType === 'insert') {
+        const message: Message = {
+          id: doc.id,
+          conversationId: convId,
+          senderId: doc.senderId,
+          receiverId: doc.receiverId,
+          text: doc.text,
+          timestamp: doc.timestamp,
+          read: Boolean(doc.read),
+          createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : undefined,
+          orderKey: doc._id ? String(doc._id) : undefined,
+        };
+        io.to(`chat:${convId}`).to(`user:${doc.senderId}`).to(`user:${doc.receiverId}`)
+          .emit('message:receive', message);
+      } else if (change.operationType === 'update' && doc.read) {
+        const receipt: MessageReceipt = {
+          conversationId: convId,
+          readerId: doc.receiverId,
+          messageIds: [doc.id],
+        };
+        io.to(`user:${doc.senderId}`).to(`user:${doc.receiverId}`).emit('message:read_ack', receipt);
+      }
+    });
+
+    stream.on('error', (err: any) => {
+      console.warn('[MongoDB] Message change stream closed:', err?.message || err);
+      messageChangeStream = null;
+      stream.close().catch(() => {});
+    });
+
+    stream.on('close', () => {
+      if (messageChangeStream === stream) messageChangeStream = null;
+    });
+  } catch (err: any) {
+    console.warn('[MongoDB] Message change stream unavailable:', err?.message || err);
+    messageChangeStream = null;
+  }
+};
+
+mongoose.connection.on('connected', () => {
+  io.emit('db:ready');
+  startMessageChangeStream();
+});
 
 // Start HTTP + Socket.IO server immediately
 httpServer.listen(PORT, () => {

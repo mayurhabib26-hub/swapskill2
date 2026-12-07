@@ -675,8 +675,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         syncing = false;
       }
     };
+    let ticks = 0;
     const poll = () => {
-      if (!socket.connected) void syncChat();
+      ticks += 1;
+      if (!socket.connected || (activeConvRef.current && ticks % 3 === 0)) void syncChat();
     };
     const timer = window.setInterval(poll, 2_000);
     window.addEventListener('online', syncChat);

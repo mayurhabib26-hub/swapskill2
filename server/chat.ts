@@ -15,7 +15,7 @@ function requireChatDatabase() {
   if (mongoose.connection.readyState !== 1) throw new ChatUnavailableError();
 }
 
-const conversationId = (userId: string, peerId: string) =>
+export const conversationId = (userId: string, peerId: string) =>
   `chat_${Buffer.from(JSON.stringify([userId, peerId].sort())).toString('base64url')}`;
 
 export const getChatPeerId = (id: string, userId: string): string | undefined => {
