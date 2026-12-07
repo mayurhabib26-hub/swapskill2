@@ -678,13 +678,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const poll = () => {
       if (!socket.connected) void syncChat();
     };
-    const timer = window.setInterval(poll, 3_000);
+    const timer = window.setInterval(poll, 2_000);
     window.addEventListener('online', syncChat);
+    window.addEventListener('focus', poll);
     document.addEventListener('visibilitychange', syncChat);
     return () => {
       controller.abort();
       window.clearInterval(timer);
       window.removeEventListener('online', syncChat);
+      window.removeEventListener('focus', poll);
       document.removeEventListener('visibilitychange', syncChat);
     };
   }, [currentUser.id, refreshChatHistory]);
@@ -911,7 +913,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
     emitTyping(conversationId, false);
     try {
-      const message = await api.sendMessage({ conversationId, text, timestamp, clientMessageId });
+      let message: Message | null = null;
+      if (socket.connected) {
+        message = await new Promise<Message | null>((resolve) => {
+          socket.timeout(4000).emit(
+            'message:send',
+            { conversationId, text, timestamp, clientMessageId },
+            (err: unknown, res?: { ok?: boolean; message?: Message }) => {
+              if (!err && res?.ok && res.message) resolve(res.message);
+              else resolve(null);
+            }
+          );
+        });
+      }
+      if (!message) {
+        message = await api.sendMessage({ conversationId, text, timestamp, clientMessageId });
+      }
       if (getAuthToken() !== token) return false;
       recordMessage(message);
       return true;
